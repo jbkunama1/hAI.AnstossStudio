@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Award, Check, RotateCcw, Upload, Volume2, VolumeX } from 'lucide-react';
 import { processLogoUpload } from '../engine/imageUtils';
 import { Club, GameState } from '../types/game';
@@ -38,6 +38,17 @@ export const ClubPressView: React.FC<ClubPressViewProps> = ({
   );
 
   const selectedClub: Club = state.clubs[selectedClubId] ?? state.clubs[state.userClubId];
+
+  useEffect(() => {
+    setClubName(selectedClub.name);
+    setShortName(selectedClub.shortName);
+    setCity(selectedClub.city);
+    setStadiumName(selectedClub.stadium.name);
+    setPrimaryColor(selectedClub.crest.primaryColor);
+    setSecondaryColor(selectedClub.crest.secondaryColor);
+    setAccentColor(selectedClub.crest.accentColor);
+    setCustomLogo(selectedClub.crest.customLogoDataUrl);
+  }, [selectedClubId, selectedClub]);
 
   const [clubName, setClubName] = useState(selectedClub.name);
   const [shortName, setShortName] = useState(selectedClub.shortName);

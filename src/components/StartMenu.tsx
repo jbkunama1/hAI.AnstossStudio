@@ -55,6 +55,8 @@ export const StartMenu: React.FC<StartMenuProps> = ({
       onLoadGame(parsed);
     } catch {
       setImportError('Datei konnte nicht gelesen werden.');
+    } finally {
+      e.target.value = '';
     }
   };
 

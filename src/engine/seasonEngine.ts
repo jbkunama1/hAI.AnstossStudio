@@ -144,6 +144,9 @@ export function advancePokalNextRound(state: GameState): GameState {
 }
 
 export function prepareRelegationFixtures(state: GameState): GameState {
+  if (state.relegationFixtures && state.relegationFixtures.length === 2) {
+    return state;
+  }
   const t1 = computeLeagueTable(state.clubs, state.fixturesL1, 1);
   const t2 = computeLeagueTable(state.clubs, state.fixturesL2, 2);
   const club16 = t1[15];
@@ -162,9 +165,21 @@ export function prepareRelegationFixtures(state: GameState): GameState {
     attendance: 0,
   };
 
+  const leg2: MatchFixture = {
+    id: `REL_s${state.season}_2`,
+    competition: 'RELEGATION',
+    round: 2,
+    homeClubId: club3.clubId, // Heimrecht im Rückspiel für den Zweitligisten
+    awayClubId: club16.clubId,
+    homeGoals: null,
+    awayGoals: null,
+    played: false,
+    attendance: 0,
+  };
+
   return {
     ...state,
-    relegationFixtures: [leg1],
+    relegationFixtures: [leg1, leg2],
   };
 }
 
@@ -243,19 +258,27 @@ export function transitionToNextSeason(state: GameState, newClubIdOverride?: str
     if (nextClubs[id]) nextClubs[id].league = 1;
   });
 
-  // Relegation match winner stays/goes to L1
-  const relMatch = state.relegationFixtures[0];
-  if (relMatch && relMatch.played) {
-    const hg = relMatch.homeGoals ?? 0;
-    const ag = relMatch.awayGoals ?? 0;
-    const awayWon =
-      ag > hg ||
-      (ag === hg &&
-        relMatch.penaltyScore &&
-        Number(relMatch.penaltyScore.split(':')[1]) > Number(relMatch.penaltyScore.split(':')[0]));
-    if (awayWon) {
-      if (nextClubs[relMatch.homeClubId]) nextClubs[relMatch.homeClubId].league = 2;
-      if (nextClubs[relMatch.awayClubId]) nextClubs[relMatch.awayClubId].league = 1;
+  // Relegation 2-leg evaluation (Leg 1: L1 #16 home, Leg 2: L2 #3 home)
+  const leg1 = state.relegationFixtures[0];
+  const leg2 = state.relegationFixtures[1];
+  if (leg1 && leg2 && leg1.played && leg2.played) {
+    const club16Id = leg1.homeClubId;
+    const club3Id = leg1.awayClubId;
+
+    const goals16 = (leg1.homeGoals ?? 0) + (leg2.awayGoals ?? 0);
+    const goals3 = (leg1.awayGoals ?? 0) + (leg2.homeGoals ?? 0);
+
+    let club3Promoted = goals3 > goals16;
+    if (goals3 === goals16) {
+      if (leg2.penaltyScore) {
+        const [p3, p16] = leg2.penaltyScore.split(':').map(Number);
+        club3Promoted = p3 > p16;
+      }
+    }
+
+    if (club3Promoted) {
+      if (nextClubs[club16Id]) nextClubs[club16Id].league = 2;
+      if (nextClubs[club3Id]) nextClubs[club3Id].league = 1;
     }
   }
 

@@ -1425,7 +1425,14 @@ export function buildSeasonCalendar(): CalendarWeek[] {
   calendar.push({
     week: week++,
     type: 'RELEGATION',
-    label: 'Relegation (1. / 2. Liga)',
+    label: 'Relegation Hinspiel (1. / 2. Liga)',
+    relegationLeg: 1,
+  });
+  calendar.push({
+    week: week++,
+    type: 'RELEGATION',
+    label: 'Relegation Rückspiel (1. / 2. Liga)',
+    relegationLeg: 2,
   });
 
   return calendar;

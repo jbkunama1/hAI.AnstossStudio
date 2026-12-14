@@ -1,5 +1,10 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import React, { useMemo, useState } from 'react';
-import { Trophy } from 'lucide-react';
+import { Trophy, Award, XCircle, ArrowRight } from 'lucide-react';
 import { getPlayerFullName } from '../data/database';
 import { computeLeagueTable } from '../engine/seasonEngine';
 import { GameState } from '../types/game';
@@ -7,12 +12,14 @@ import { GameState } from '../types/game';
 interface SeasonEndModalProps {
   state: GameState;
   onStartNextSeason: (newClubId?: string) => void;
+  onAcceptMidSeasonJob?: (clubId: string) => void;
   onReturnToMenu: () => void;
 }
 
 export const SeasonEndModal: React.FC<SeasonEndModalProps> = ({
   state,
   onStartNextSeason,
+  onAcceptMidSeasonJob,
   onReturnToMenu,
 }) => {
   const tableL1 = useMemo(() => computeLeagueTable(state.clubs, state.fixturesL1, 1), [state.clubs, state.fixturesL1]);
@@ -22,13 +29,16 @@ export const SeasonEndModal: React.FC<SeasonEndModalProps> = ({
   const rank = userTable.findIndex((r) => r.clubId === userClub.id) + 1;
   const userRow = userTable[rank - 1];
 
+  const isMidSeasonDismissal = state.phase === 'DISMISSED';
+  const [declinedAll, setDeclinedAll] = useState(false);
+
   const jobOffers = useMemo(() => {
-    if (!state.manager.fired) return [];
+    if (!state.manager.fired && !isMidSeasonDismissal) return [];
     return Object.values(state.clubs)
       .filter((c) => !c.isAmateur && c.id !== userClub.id && c.league === 2)
       .sort(() => Math.random() - 0.5)
       .slice(0, 3);
-  }, [state.manager.fired, state.clubs, userClub.id]);
+  }, [state.manager.fired, isMidSeasonDismissal, state.clubs, userClub.id]);
 
   const [pickedClubId, setPickedClubId] = useState<string>(jobOffers[0]?.id ?? '');
 
@@ -44,18 +54,68 @@ export const SeasonEndModal: React.FC<SeasonEndModalProps> = ({
         <div className="flex items-start justify-between gap-4 pb-4 border-b border-white/10">
           <div>
             <div className="text-xs font-medium text-emerald-400">
-              {state.manager.fired ? 'Vorstandsentscheidung' : `Saisonabschluss · Saison ${state.season}`}
+              {declinedAll
+                ? 'Karriereende'
+                : isMidSeasonDismissal || state.manager.fired
+                ? 'Vorstandsentscheidung'
+                : `Saisonabschluss · Saison ${state.season}`}
             </div>
             <h2 className="text-2xl font-bold text-white mt-1">
-              {state.manager.fired
+              {declinedAll
+                ? 'Karriere beendet'
+                : isMidSeasonDismissal || state.manager.fired
                 ? 'Entlassung beim aktuellen Verein'
                 : `${userClub.name} beendet die Saison auf Platz ${rank}`}
             </h2>
           </div>
-          <Trophy className="w-8 h-8 text-emerald-400 shrink-0" />
+          {declinedAll ? (
+            <Award className="w-8 h-8 text-amber-400 shrink-0" />
+          ) : (
+            <Trophy className="w-8 h-8 text-emerald-400 shrink-0" />
+          )}
         </div>
 
-        {state.manager.fired ? (
+        {declinedAll ? (
+          <div className="space-y-4">
+            <p className="text-sm text-slate-300 leading-relaxed">
+              Sie haben alle Angebote abgelehnt und Ihre Manager-Karriere beendet. Hier ist Ihre offizielle
+              Karrierebilanz:
+            </p>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="p-3.5 rounded-lg bg-[#0B1117] border border-white/10 text-center">
+                <div className="text-xs text-slate-400">Spiele</div>
+                <div className="text-xl font-bold text-white font-mono mt-1">
+                  {state.manager.matchesManaged}
+                </div>
+              </div>
+              <div className="p-3.5 rounded-lg bg-[#0B1117] border border-white/10 text-center">
+                <div className="text-xs text-slate-400">Siege / Remis / Niederlagen</div>
+                <div className="text-sm font-bold text-emerald-400 font-mono mt-1.5">
+                  {state.manager.wins} / {state.manager.draws} / {state.manager.losses}
+                </div>
+              </div>
+              <div className="p-3.5 rounded-lg bg-[#0B1117] border border-white/10 text-center">
+                <div className="text-xs text-slate-400">Trophäen</div>
+                <div className="text-xl font-bold text-amber-400 font-mono mt-1">
+                  {state.manager.trophies}
+                </div>
+              </div>
+              <div className="p-3.5 rounded-lg bg-[#0B1117] border border-white/10 text-center">
+                <div className="text-xs text-slate-400">Siegquote</div>
+                <div className="text-xl font-bold text-white font-mono mt-1">
+                  {state.manager.matchesManaged > 0
+                    ? Math.round((state.manager.wins / state.manager.matchesManaged) * 100)
+                    : 0}
+                  %
+                </div>
+              </div>
+            </div>
+            <div className="p-4 rounded-lg bg-[#0B1117] border border-white/10 text-xs text-slate-300">
+              <span className="font-semibold text-white">Letzte Station:</span> {userClub.name} (Saison{' '}
+              {state.season}, {state.calendar[state.weekIndex]?.label ?? `Woche ${state.weekIndex + 1}`})
+            </div>
+          </div>
+        ) : isMidSeasonDismissal || state.manager.fired ? (
           <div className="space-y-4">
             <p className="text-sm text-slate-300 leading-relaxed">
               Aufgrund der anhaltenden sportlichen Talfahrt hat der Vorstand das Vertrauen entzogen. Doch Ihr Name
@@ -125,21 +185,57 @@ export const SeasonEndModal: React.FC<SeasonEndModalProps> = ({
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/10">
-          <button
-            type="button"
-            onClick={onReturnToMenu}
-            className="px-4 py-2 rounded-lg bg-[#0B1117] border border-white/10 text-xs font-medium text-slate-300 hover:text-white"
-          >
-            Zum Hauptmenü
-          </button>
+          {declinedAll ? (
+            <button
+              type="button"
+              onClick={onReturnToMenu}
+              className="px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-semibold text-white transition-colors ml-auto"
+            >
+              Hauptmenü
+            </button>
+          ) : (
+            <>
+              {isMidSeasonDismissal ? (
+                <button
+                  type="button"
+                  onClick={() => setDeclinedAll(true)}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-600/20 hover:bg-red-600/30 text-xs font-medium text-red-300 transition-colors"
+                >
+                  <XCircle className="w-3.5 h-3.5" />
+                  Alle ablehnen / Karriere beenden
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onReturnToMenu}
+                  className="px-4 py-2 rounded-lg bg-[#0B1117] border border-white/10 text-xs font-medium text-slate-300 hover:text-white"
+                >
+                  Zum Hauptmenü
+                </button>
+              )}
 
-          <button
-            type="button"
-            onClick={() => onStartNextSeason(state.manager.fired ? pickedClubId : undefined)}
-            className="px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-semibold text-white transition-colors"
-          >
-            {state.manager.fired ? 'Neues Angebot annehmen' : `Saison ${state.season + 1} starten`}
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (isMidSeasonDismissal) {
+                    if (pickedClubId && onAcceptMidSeasonJob) {
+                      onAcceptMidSeasonJob(pickedClubId);
+                    } else {
+                      onReturnToMenu();
+                    }
+                  } else if (state.manager.fired) {
+                    onStartNextSeason(pickedClubId);
+                  } else {
+                    onStartNextSeason();
+                  }
+                }}
+                className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-semibold text-white transition-colors"
+              >
+                <span>{isMidSeasonDismissal || state.manager.fired ? 'Angebot annehmen' : `Saison ${state.season + 1} starten`}</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

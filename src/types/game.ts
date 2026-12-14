@@ -129,11 +129,14 @@ export interface Club {
   targetMinRank: number;
   tactics: Tactics;
   isAmateur?: boolean;
+  consecutiveDebtWeeks?: number;
+  transferBan?: boolean;
 }
 
 export type CompetitionType = 'LIGA1' | 'LIGA2' | 'POKAL' | 'RELEGATION';
 
 export interface MatchEventLog {
+  id: string;
   minute: number;
   type: 'KICKOFF' | 'GOAL' | 'CHANCE' | 'SAVE' | 'YELLOW' | 'RED' | 'INJURY' | 'SUB' | 'HALFTIME' | 'FULLTIME' | 'PENALTY_MISS';
   teamSide: 'HOME' | 'AWAY' | 'NEUTRAL';
@@ -209,6 +212,13 @@ export interface NewsItem {
   important?: boolean;
 }
 
+export interface FinanceItem {
+  id: string;
+  category: string;
+  amount: number;
+  label: string;
+}
+
 export interface FinanceEntry {
   week: number;
   season: number;
@@ -219,6 +229,7 @@ export interface FinanceEntry {
   stadiumUpkeep: number;
   transferNet: number;
   interestExpense: number;
+  items?: FinanceItem[];
   netResult: number;
 }
 
@@ -289,11 +300,12 @@ export interface YouthAcademyState {
 export type CalendarSlotType = 'LIGA' | 'POKAL' | 'WINTERPAUSE' | 'RELEGATION';
 
 export interface CalendarWeek {
-  week: number; // 1..42
+  week: number; // 1..43
   type: CalendarSlotType;
   label: string;
   leagueRound?: number;
   pokalRound?: number;
+  relegationLeg?: 1 | 2;
 }
 
 export interface GameState {
@@ -303,7 +315,7 @@ export interface GameState {
   season: number;
   weekIndex: number; // index into calendar (0..calendar.length-1)
   calendar: CalendarWeek[];
-  phase: 'OFFICE' | 'MATCHDAY' | 'SEASON_END';
+  phase: 'OFFICE' | 'MATCHDAY' | 'SEASON_END' | 'DISMISSED';
   userClubId: string;
   clubs: Record<string, Club>;
   players: Record<string, Player>;

@@ -108,6 +108,7 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({ state, onFinishMatch
       events: [
         ...prev.events,
         {
+          id: `ev_sub_${prev.minute}_${Date.now()}`,
           minute: prev.minute,
           type: 'SUB',
           teamSide: prev.userSide ?? 'NEUTRAL',
@@ -311,7 +312,7 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({ state, onFinishMatch
                   const isYellow = ev.type === 'YELLOW';
                   return (
                     <div
-                      key={`${ev.minute}_${i}`}
+                      key={ev.id}
                       className={`p-3 rounded-lg border text-xs leading-relaxed flex gap-3 ${
                         isGoal
                           ? ev.teamSide === session.userSide

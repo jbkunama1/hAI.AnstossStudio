@@ -13,6 +13,26 @@ import {
 import { calculateTeamRatings, isPlayerAvailable } from './tactics';
 import { advancePokalNextRound, getPokalRoundLabel, prepareRelegationFixtures } from './seasonEngine';
 
+let eventSeq = 0;
+export function makeMatchEvent(
+  minute: number,
+  type: MatchEventLog['type'],
+  teamSide: MatchEventLog['teamSide'],
+  text: string,
+  extra?: { playerId?: string; assistPlayerId?: string }
+): MatchEventLog {
+  eventSeq += 1;
+  return {
+    id: `ev_${minute}_${eventSeq}_${Math.random().toString(36).slice(2, 6)}`,
+    minute,
+    type,
+    teamSide,
+    text,
+    playerId: extra?.playerId,
+    assistPlayerId: extra?.assistPlayerId,
+  };
+}
+
 export type HalftimeSpeechType = 'ENCOURAGE' | 'ANALYZE' | 'HAIRDRYER' | 'PRAISE' | 'FIRE_STRIKERS';
 
 export interface LiveMatchStats {
@@ -41,6 +61,33 @@ export interface LiveConferenceMatch {
   justScoredSide?: 'HOME' | 'AWAY' | null;
 }
 
+export interface PenaltyKick {
+  id: string;
+  round: number;
+  side: 'HOME' | 'AWAY';
+  kickerId: string;
+  kickerName: string;
+  kickerStrength: number;
+  keeperName: string;
+  scored: boolean;
+  text: string;
+}
+
+export interface LivePenaltyShootout {
+  homeKicks: PenaltyKick[];
+  awayKicks: PenaltyKick[];
+  currentTurn: 'HOME' | 'AWAY';
+  currentRound: number; // 1, 2, 3...
+  homeScore: number;
+  awayScore: number;
+  homeShooters: Player[];
+  awayShooters: Player[];
+  homeGK: Player;
+  awayGK: Player;
+  isFinished: boolean;
+  winnerSide: 'HOME' | 'AWAY' | null;
+}
+
 export interface LiveMatchSession {
   competitionLabel: string;
   userFixtureId: string | null; // null if user already eliminated in Pokal or not in Relegation
@@ -55,6 +102,7 @@ export interface LiveMatchSession {
   awayGoals: number;
   penaltyScore?: string;
   decidedByPenalties?: boolean;
+  penaltyShootout?: LivePenaltyShootout;
   attendance: number;
   events: MatchEventLog[];
   stats: LiveMatchStats;
@@ -96,6 +144,173 @@ export function calculateMatchAttendance(homeClub: Club, awayClub: Club, isKnock
   const fillRate = clamp(baseFill * pricePenalty * (0.9 + Math.random() * 0.14), 0.25, 0.99);
 
   return Math.round(totalCap * fillRate);
+}
+
+function getClubGK(club: Club, players: Record<string, Player>): Player {
+  const lineupId = club.tactics.lineupIds[0];
+  if (lineupId && players[lineupId]) return players[lineupId];
+  const allClubPlayers = Object.values(players).filter((p) => p.clubId === club.id);
+  const gk = allClubPlayers.find((p) => p.position === 'TW');
+  if (gk) return gk;
+  return (
+    allClubPlayers[0] ?? {
+      id: `gk_fallback_${club.id}`,
+      firstName: 'Ersatz',
+      lastName: 'Torwart',
+      strength: 5,
+      specialAbility: null,
+      position: 'TW',
+    }
+  );
+}
+
+export function getClubOutfieldPlayers(club: Club, players: Record<string, Player>, lineupOverride?: (string | null)[]): Player[] {
+  const ids = lineupOverride ?? club.tactics.lineupIds;
+  const list = ids
+    .map((id) => (id ? players[id] : undefined))
+    .filter((p): p is Player => Boolean(p) && p.position !== 'TW');
+  if (list.length > 0) return list;
+  return Object.values(players)
+    .filter((p) => p.clubId === club.id && p.position !== 'TW' && isPlayerAvailable(p))
+    .slice(0, 10);
+}
+
+export interface KnockoutResolution {
+  homeGoals: number; // Final goals in 90m + 30m extra time
+  awayGoals: number;
+  decidedInExtraTime: boolean;
+  decidedByPenalties: boolean;
+  penaltyScore?: string;
+  winnerClubId: string;
+}
+
+/**
+ * Common knockout tie resolution for AI and user matches.
+ * Simulates 30 min extra time (min 91 to 120) with minute-by-minute goal probabilities based on live-sim rates.
+ * If still tied, simulates a penalty shootout sorted by player strength and goalkeeper ratings.
+ */
+export function resolveKnockoutDraw(
+  homeClub: Club,
+  awayClub: Club,
+  players: Record<string, Player>,
+  homeGoals90: number,
+  awayGoals90: number,
+  rng?: { rand: () => number }
+): KnockoutResolution {
+  const rand = rng ? rng.rand : Math.random;
+  let hGoals = homeGoals90;
+  let aGoals = awayGoals90;
+
+  const hRating = calculateTeamRatings(homeClub, players);
+  const aRating = calculateTeamRatings(awayClub, players);
+  const hAtt = hRating.attack;
+  const hDef = hRating.defense;
+  const aAtt = aRating.attack;
+  const aDef = aRating.defense;
+
+  // 1. Extra Time (2 x 15 min): same probability distribution as live match simulation
+  const homeChanceRate = clamp(0.052 + (hAtt - aDef) * 0.0055, 0.02, 0.11);
+  const awayChanceRate = clamp(0.044 + (aAtt - hDef) * 0.005, 0.018, 0.1);
+  const homeGoalProb = clamp(0.27 + (hAtt - aRating.goalkeeper) * 0.026, 0.14, 0.48);
+  const awayGoalProb = clamp(0.25 + (aAtt - hRating.goalkeeper) * 0.026, 0.12, 0.46);
+
+  for (let m = 91; m <= 120; m++) {
+    const roll = rand();
+    if (roll < homeChanceRate) {
+      if (rand() < homeGoalProb) {
+        hGoals += 1;
+      }
+    } else if (roll < homeChanceRate + awayChanceRate) {
+      if (rand() < awayGoalProb) {
+        aGoals += 1;
+      }
+    }
+  }
+
+  if (hGoals !== aGoals) {
+    return {
+      homeGoals: hGoals,
+      awayGoals: aGoals,
+      decidedInExtraTime: true,
+      decidedByPenalties: false,
+      winnerClubId: hGoals > aGoals ? homeClub.id : awayClub.id,
+    };
+  }
+
+  // 2. Penalty Shootout
+  const homeShooters = getClubOutfieldPlayers(homeClub, players).sort((a, b) => b.strength - a.strength);
+  const awayShooters = getClubOutfieldPlayers(awayClub, players).sort((a, b) => b.strength - a.strength);
+  const homeGK = getClubGK(homeClub, players);
+  const awayGK = getClubGK(awayClub, players);
+
+  let hPen = 0;
+  let aPen = 0;
+
+  // 5 standard rounds
+  for (let r = 1; r <= 5; r++) {
+    const hShooter = homeShooters[(r - 1) % Math.max(1, homeShooters.length)];
+    const hProb = clamp(
+      0.76 + ((hShooter?.strength ?? 6) - (awayGK?.strength ?? 6)) * 0.035 + (awayGK?.specialAbility === 'Elfmetertöter' ? -0.15 : 0),
+      0.35,
+      0.95
+    );
+    if (rand() < hProb) hPen++;
+
+    const remAway = 5 - (r - 1);
+    const remHome = 5 - r;
+    if (hPen > aPen + remAway || aPen > hPen + remHome) {
+      break;
+    }
+
+    const aShooter = awayShooters[(r - 1) % Math.max(1, awayShooters.length)];
+    const aProb = clamp(
+      0.76 + ((aShooter?.strength ?? 6) - (homeGK?.strength ?? 6)) * 0.035 + (homeGK?.specialAbility === 'Elfmetertöter' ? -0.15 : 0),
+      0.35,
+      0.95
+    );
+    if (rand() < aProb) aPen++;
+
+    const remAwayAfter = 5 - r;
+    if (hPen > aPen + remAwayAfter || aPen > hPen + remHome) {
+      break;
+    }
+  }
+
+  // Sudden death if tied after 5 kicks each
+  if (hPen === aPen) {
+    let sdRound = 6;
+    while (hPen === aPen && sdRound <= 30) {
+      const hShooter = homeShooters[(sdRound - 1) % Math.max(1, homeShooters.length)];
+      const aShooter = awayShooters[(sdRound - 1) % Math.max(1, awayShooters.length)];
+      const hProb = clamp(
+        0.76 + ((hShooter?.strength ?? 6) - (awayGK?.strength ?? 6)) * 0.035 + (awayGK?.specialAbility === 'Elfmetertöter' ? -0.15 : 0),
+        0.35,
+        0.95
+      );
+      const aProb = clamp(
+        0.76 + ((aShooter?.strength ?? 6) - (homeGK?.strength ?? 6)) * 0.035 + (homeGK?.specialAbility === 'Elfmetertöter' ? -0.15 : 0),
+        0.35,
+        0.95
+      );
+      const hScored = rand() < hProb;
+      const aScored = rand() < aProb;
+      if (hScored) hPen++;
+      if (aScored) aPen++;
+      sdRound++;
+    }
+    if (hPen === aPen) {
+      hPen++;
+    }
+  }
+
+  return {
+    homeGoals: hGoals,
+    awayGoals: aGoals,
+    decidedInExtraTime: false,
+    decidedByPenalties: true,
+    penaltyScore: `${hPen}:${aPen}`,
+    winnerClubId: hPen > aPen ? homeClub.id : awayClub.id,
+  };
 }
 
 function simulateQuickMatch(
@@ -140,16 +355,11 @@ function simulateQuickMatch(
   let penaltyScore: string | undefined;
 
   if (isKnockout && hg === ag) {
-    // Simulate extra time small goal chance
-    if (Math.random() < 0.35) hg += 1;
-    else if (Math.random() < 0.35) ag += 1;
-    if (hg === ag) {
-      decidedByPenalties = true;
-      const hPen = 3 + Math.floor(Math.random() * 3);
-      let aPen = 3 + Math.floor(Math.random() * 3);
-      if (hPen === aPen) aPen += Math.random() < 0.5 ? 1 : -1;
-      penaltyScore = `${Math.max(1, hPen)}:${Math.max(1, aPen)}`;
-    }
+    const res = resolveKnockoutDraw(home, away, players, hg, ag);
+    hg = res.homeGoals;
+    ag = res.awayGoals;
+    decidedByPenalties = res.decidedByPenalties;
+    penaltyScore = res.penaltyScore;
   }
 
   return {
@@ -181,9 +391,11 @@ export function initLiveMatchday(state: GameState): LiveMatchSession {
     activeFixtures = state.pokalFixtures.filter((f) => f.round === state.pokalRound);
     competitionLabel = `Vereinspokal · ${getPokalRoundLabel(state.pokalRound)}`;
   } else if (cal.type === 'RELEGATION') {
-    isKnockout = true;
-    activeFixtures = state.relegationFixtures;
-    competitionLabel = 'Relegation 1. / 2. Liga';
+    const legNum: 1 | 2 = cal.relegationLeg ?? (state.relegationFixtures[0]?.played ? 2 : 1);
+    const legFix = state.relegationFixtures.find((f) => f.round === legNum);
+    activeFixtures = legFix ? [legFix] : [];
+    isKnockout = legNum === 2; // Only Leg 2 can trigger ET and penalties upon aggregate tie
+    competitionLabel = `Relegation 1. / 2. Liga · ${legNum === 1 ? 'Hinspiel' : 'Rückspiel'}`;
   }
 
   const userFixture = activeFixtures.find((f) => f.homeClubId === userClub.id || f.awayClubId === userClub.id) ?? null;
@@ -223,12 +435,12 @@ export function initLiveMatchday(state: GameState): LiveMatchSession {
       awayGoals: 0,
       attendance: 0,
       events: [
-        {
-          minute: 0,
-          type: 'KICKOFF',
-          teamSide: 'NEUTRAL',
-          text: 'Ihr Verein hat heute spielfrei – Sie verfolgen die Live-Konferenz im Taktik-Studio.',
-        },
+        makeMatchEvent(
+          0,
+          'KICKOFF',
+          'NEUTRAL',
+          'Ihr Verein hat heute spielfrei – Sie verfolgen die Live-Konferenz im Taktik-Studio.'
+        ),
       ],
       stats: {
         homePossession: 50,
@@ -276,12 +488,12 @@ export function initLiveMatchday(state: GameState): LiveMatchSession {
     awayGoals: 0,
     attendance,
     events: [
-      {
-        minute: 0,
-        type: 'KICKOFF',
-        teamSide: 'NEUTRAL',
-        text: `${attendance.toLocaleString('de-DE')} Zuschauer im ${homeClub.stadium.name}. Gleich pfeift der Schiedsrichter an!`,
-      },
+      makeMatchEvent(
+        0,
+        'KICKOFF',
+        'NEUTRAL',
+        `${attendance.toLocaleString('de-DE')} Zuschauer im ${homeClub.stadium.name}. Gleich pfeift der Schiedsrichter an!`
+      ),
     ],
     stats: {
       homePossession: 50,
@@ -308,15 +520,6 @@ export function initLiveMatchday(state: GameState): LiveMatchSession {
     halftimeDefenseBoost: 0,
     userTactics: { ...userClub.tactics },
   };
-}
-
-function getClubOutfieldPlayers(club: Club, players: Record<string, Player>, lineupOverride?: (string | null)[]): Player[] {
-  const ids = lineupOverride ?? club.tactics.lineupIds;
-  const list = ids
-    .map((id) => (id ? players[id] : undefined))
-    .filter((p): p is Player => Boolean(p));
-  if (list.length > 0) return list;
-  return Object.values(players).filter((p) => p.clubId === club.id && isPlayerAvailable(p)).slice(0, 11);
 }
 
 function pickWeightedScorer(teamPlayers: Player[]): { scorer?: Player; assister?: Player } {
@@ -400,19 +603,216 @@ export function applyHalftimeSpeech(session: LiveMatchSession, speech: HalftimeS
     halftimeDefenseBoost: defenseBoost,
     events: [
       ...session.events,
-      {
-        minute: 45,
-        type: 'HALFTIME',
-        teamSide: session.userSide ?? 'NEUTRAL',
-        text,
-      },
+      makeMatchEvent(45, 'HALFTIME', session.userSide ?? 'NEUTRAL', text),
     ],
+  };
+}
+
+export function initPenaltyShootout(
+  session: LiveMatchSession,
+  homeClub: Club,
+  awayClub: Club,
+  players: Record<string, Player>
+): LivePenaltyShootout {
+  const homeShooters = getClubOutfieldPlayers(homeClub, players, session.userSide === 'HOME' ? session.userLineupIds : undefined)
+    .sort((a, b) => b.strength - a.strength);
+  const awayShooters = getClubOutfieldPlayers(awayClub, players, session.userSide === 'AWAY' ? session.userLineupIds : undefined)
+    .sort((a, b) => b.strength - a.strength);
+  const homeGK = getClubGK(homeClub, players);
+  const awayGK = getClubGK(awayClub, players);
+
+  return {
+    homeKicks: [],
+    awayKicks: [],
+    currentTurn: 'HOME',
+    currentRound: 1,
+    homeScore: 0,
+    awayScore: 0,
+    homeShooters,
+    awayShooters,
+    homeGK,
+    awayGK,
+    isFinished: false,
+    winnerSide: null,
+  };
+}
+
+export function stepPenaltyKick(session: LiveMatchSession, state: GameState): LiveMatchSession {
+  if (session.phase !== 'PENALTIES' || !session.homeClubId || !session.awayClubId) {
+    return session;
+  }
+
+  const homeClub = state.clubs[session.homeClubId];
+  const awayClub = state.clubs[session.awayClubId];
+  if (!homeClub || !awayClub) return session;
+
+  const shootout: LivePenaltyShootout = session.penaltyShootout
+    ? {
+        ...session.penaltyShootout,
+        homeKicks: [...session.penaltyShootout.homeKicks],
+        awayKicks: [...session.penaltyShootout.awayKicks],
+      }
+    : initPenaltyShootout(session, homeClub, awayClub, state.players);
+
+  if (shootout.isFinished) {
+    return {
+      ...session,
+      phase: 'FULLTIME',
+    };
+  }
+
+  const events = [...session.events];
+  const turn = shootout.currentTurn;
+  const isHomeTurn = turn === 'HOME';
+
+  const shooter = isHomeTurn
+    ? shootout.homeShooters[shootout.homeKicks.length % Math.max(1, shootout.homeShooters.length)]
+    : shootout.awayShooters[shootout.awayKicks.length % Math.max(1, shootout.awayShooters.length)];
+  const keeper = isHomeTurn ? shootout.awayGK : shootout.homeGK;
+
+  const shooterName = shooter ? getPlayerName(shooter) : isHomeTurn ? homeClub.shortName : awayClub.shortName;
+  const keeperName = keeper ? getPlayerName(keeper) : isHomeTurn ? awayClub.shortName : homeClub.shortName;
+  const shooterStr = shooter?.strength ?? 6;
+  const keeperStr = keeper?.strength ?? 6;
+
+  const prob = clamp(
+    0.76 + (shooterStr - keeperStr) * 0.035 + (keeper?.specialAbility === 'Elfmetertöter' ? -0.15 : 0),
+    0.35,
+    0.95
+  );
+  const scored = Math.random() < prob;
+
+  const kickId = `pen_${turn}_r${shootout.currentRound}_${Date.now()}`;
+  const kickText = scored
+    ? pick([
+        `${shooterName} läuft an ... VERWANDELT! Eiskalt ins Eck, keine Chance für ${keeperName}!`,
+        `TOR! ${shooterName} verlädt ${keeperName} und schiebt souverän unten rechts ein!`,
+        `DRIN! Krachender Schuss von ${shooterName} unter die Latte!`,
+      ])
+    : pick([
+        `GEHALTEN! ${keeperName} ahnt die Ecke und fischt den Schuss von ${shooterName} aus dem Winkel!`,
+        `VERSCHOSSEN! ${shooterName} setzt den Ball an den Außenpfosten! Das Stadion bebt!`,
+        `VORBEI! ${shooterName} zielt zu genau und verfehlt das Tor um Zentimeter!`,
+      ]);
+
+  const kick: PenaltyKick = {
+    id: kickId,
+    round: shootout.currentRound,
+    side: turn,
+    kickerId: shooter?.id ?? kickId,
+    kickerName: shooterName,
+    kickerStrength: shooterStr,
+    keeperName,
+    scored,
+    text: kickText,
+  };
+
+  if (isHomeTurn) {
+    shootout.homeKicks.push(kick);
+    if (scored) shootout.homeScore += 1;
+    events.push(
+      makeMatchEvent(
+        120,
+        scored ? 'GOAL' : 'PENALTY_MISS',
+        'HOME',
+        `Elfmeter [${homeClub.shortName}]: ${kickText} (${shootout.homeScore}:${shootout.awayScore})`,
+        { playerId: shooter?.id }
+      )
+    );
+  } else {
+    shootout.awayKicks.push(kick);
+    if (scored) shootout.awayScore += 1;
+    events.push(
+      makeMatchEvent(
+        120,
+        scored ? 'GOAL' : 'PENALTY_MISS',
+        'AWAY',
+        `Elfmeter [${awayClub.shortName}]: ${kickText} (${shootout.homeScore}:${shootout.awayScore})`,
+        { playerId: shooter?.id }
+      )
+    );
+  }
+
+  // Check if shootout has concluded
+  let isFinished = false;
+  let winnerSide: 'HOME' | 'AWAY' | null = null;
+
+  if (isHomeTurn) {
+    // Check if away team can mathematically no longer catch up in regular 5 rounds
+    if (shootout.currentRound <= 5) {
+      const remAway = 5 - shootout.awayKicks.length;
+      if (shootout.homeScore > shootout.awayScore + remAway) {
+        isFinished = true;
+        winnerSide = 'HOME';
+      }
+    }
+    shootout.currentTurn = 'AWAY';
+  } else {
+    // Away just kicked, round complete!
+    if (shootout.currentRound < 5) {
+      const remHome = 5 - shootout.homeKicks.length;
+      const remAway = 5 - shootout.awayKicks.length;
+      if (shootout.awayScore > shootout.homeScore + remHome) {
+        isFinished = true;
+        winnerSide = 'AWAY';
+      } else if (shootout.homeScore > shootout.awayScore + remAway) {
+        isFinished = true;
+        winnerSide = 'HOME';
+      }
+    } else {
+      // 5 or more rounds: if scores differ, shootout is complete!
+      if (shootout.homeScore !== shootout.awayScore) {
+        isFinished = true;
+        winnerSide = shootout.homeScore > shootout.awayScore ? 'HOME' : 'AWAY';
+      }
+    }
+
+    if (!isFinished) {
+      shootout.currentRound += 1;
+      shootout.currentTurn = 'HOME';
+    }
+  }
+
+  let nextPhase: LiveMatchSession['phase'] = 'PENALTIES';
+  let penaltyScore = session.penaltyScore;
+  let decidedByPenalties = session.decidedByPenalties;
+
+  if (isFinished && winnerSide) {
+    shootout.isFinished = true;
+    shootout.winnerSide = winnerSide;
+    decidedByPenalties = true;
+    penaltyScore = `${shootout.homeScore}:${shootout.awayScore}`;
+    nextPhase = 'FULLTIME';
+
+    const winnerClub = winnerSide === 'HOME' ? homeClub : awayClub;
+    events.push(
+      makeMatchEvent(
+        120,
+        'FULLTIME',
+        winnerSide,
+        `ENTSCHEIDUNG IM ELFMETERSCHIESSEN! ${winnerClub.name} gewinnt das Drama vom Punkt mit ${penaltyScore}!`
+      )
+    );
+  }
+
+  return {
+    ...session,
+    phase: nextPhase,
+    penaltyScore,
+    decidedByPenalties,
+    penaltyShootout: shootout,
+    events,
   };
 }
 
 export function stepLiveMatchMinute(session: LiveMatchSession, state: GameState): LiveMatchSession {
   if (session.phase === 'FULLTIME' || session.phase === 'HALFTIME') {
     return session;
+  }
+
+  // If we are in penalty shootout, delegate to single kick step
+  if (session.phase === 'PENALTIES') {
+    return stepPenaltyKick(session, state);
   }
 
   const nextMin = session.minute + 1;
@@ -463,12 +863,7 @@ export function stepLiveMatchMinute(session: LiveMatchSession, state: GameState)
 
   // Check kickoff message on minute 1
   if (nextMin === 1) {
-    events.push({
-      minute: 1,
-      type: 'KICKOFF',
-      teamSide: 'NEUTRAL',
-      text: 'Anpfiff! Der Ball rollt.',
-    });
+    events.push(makeMatchEvent(1, 'KICKOFF', 'NEUTRAL', 'Anpfiff! Der Ball rollt.'));
   }
 
   // Simulate user's match minute if user is playing
@@ -528,27 +923,27 @@ export function stepLiveMatchMinute(session: LiveMatchSession, state: GameState)
           `TOR für ${homeClub.shortName}! ${sName} tanzt im Strafraum zwei Gegenspieler aus und schiebt eiskalt ein!`,
           `JUBEL IM ${homeClub.stadium.name.toUpperCase()}! ${sName} zieht aus 22 Metern ab – Traumtor in den Winkel!`,
         ];
-        events.push({
-          minute: nextMin,
-          type: 'GOAL',
-          teamSide: 'HOME',
-          text: pick(goalTexts),
-          playerId: scorer?.id,
-          assistPlayerId: assister?.id,
-        });
+        events.push(
+          makeMatchEvent(nextMin, 'GOAL', 'HOME', pick(goalTexts), {
+            playerId: scorer?.id,
+            assistPlayerId: assister?.id,
+          })
+        );
       } else if (Math.random() < 0.48) {
         if (Math.random() < 0.45) stats.homeCorners += 1;
         const sName = scorer ? getPlayerName(scorer) : 'Der Stürmer';
-        events.push({
-          minute: nextMin,
-          type: 'SAVE',
-          teamSide: 'HOME',
-          text: pick([
-            `Riesentat! ${sName} kommt frei zum Abschluss, doch der Gästetorwart lenkt den Ball noch an die Latte!`,
-            `Knapp vorbei! ${sName} prüft den Keeper aus spitzem Winkel – Ecke für ${homeClub.shortName}.`,
-            `Pfosten! Das Aluminium rettet ${awayClub.shortName} nach einem Gewaltschuss von ${sName}!`,
-          ]),
-        });
+        events.push(
+          makeMatchEvent(
+            nextMin,
+            'SAVE',
+            'HOME',
+            pick([
+              `Riesentat! ${sName} kommt frei zum Abschluss, doch der Gästetorwart lenkt den Ball noch an die Latte!`,
+              `Knapp vorbei! ${sName} prüft den Keeper aus spitzem Winkel – Ecke für ${homeClub.shortName}.`,
+              `Pfosten! Das Aluminium rettet ${awayClub.shortName} nach einem Gewaltschuss von ${sName}!`,
+            ])
+          )
+        );
       }
     } else if (roll < homeChanceRate + awayChanceRate) {
       stats.awayShots += 1;
@@ -562,30 +957,36 @@ export function stepLiveMatchMinute(session: LiveMatchSession, state: GameState)
         if (assister) assisters.push(assister.id);
         const sName = scorer ? getPlayerName(scorer) : awayClub.shortName;
         const aName = assister ? getPlayerName(assister) : '';
-        events.push({
-          minute: nextMin,
-          type: 'GOAL',
-          teamSide: 'AWAY',
-          text: pick([
-            `TOR für ${awayClub.name}! Blitzkonter über ${aName}, ${sName} vollendet trocken ins kurze Eck!`,
-            `Aus dem Nichts schlägt ${awayClub.shortName} zu! ${sName} stochert den Ball nach einer Ecke über die Linie.`,
-            `TOOOOR für die Gäste! ${sName} verwandelt einen präzisen Steckpass eiskalt.`,
-          ]),
-          playerId: scorer?.id,
-          assistPlayerId: assister?.id,
-        });
+        events.push(
+          makeMatchEvent(
+            nextMin,
+            'GOAL',
+            'AWAY',
+            pick([
+              `TOR für ${awayClub.name}! Blitzkonter über ${aName}, ${sName} vollendet trocken ins kurze Eck!`,
+              `Aus dem Nichts schlägt ${awayClub.shortName} zu! ${sName} stochert den Ball nach einer Ecke über die Linie.`,
+              `TOOOOR für die Gäste! ${sName} verwandelt einen präzisen Steckpass eiskalt.`,
+            ]),
+            {
+              playerId: scorer?.id,
+              assistPlayerId: assister?.id,
+            }
+          )
+        );
       } else if (Math.random() < 0.48) {
         if (Math.random() < 0.45) stats.awayCorners += 1;
         const sName = scorer ? getPlayerName(scorer) : 'Der Angreifer';
-        events.push({
-          minute: nextMin,
-          type: 'SAVE',
-          teamSide: 'AWAY',
-          text: pick([
-            `Glanzparade! Unser Schlussmann fischt den Schlenzer von ${sName} aus dem Kreuzeck.`,
-            `Durchatmen im Stadion: ${sName} verzieht aus 14 Metern hauchdünn.`,
-          ]),
-        });
+        events.push(
+          makeMatchEvent(
+            nextMin,
+            'SAVE',
+            'AWAY',
+            pick([
+              `Glanzparade! Unser Schlussmann fischt den Schlenzer von ${sName} aus dem Kreuzeck.`,
+              `Durchatmen im Stadion: ${sName} verzieht aus 14 Metern hauchdünn.`,
+            ])
+          )
+        );
       }
     } else {
       // Cards / Foul check based on effort level
@@ -606,40 +1007,45 @@ export function stepLiveMatchMinute(session: LiveMatchSession, state: GameState)
             else stats.awayReds += 1;
             if (isUserFoul) userReds.push(offender.id);
             else oppReds += 1;
-            events.push({
-              minute: nextMin,
-              type: 'RED',
-              teamSide: side,
-              text: `${alreadyYellow ? 'GELB-ROT' : 'ROTE KARTE'} für ${getPlayerName(offender)} (${
-                side === 'HOME' ? homeClub.shortName : awayClub.shortName
-              })! Überhartes Einsteigen an der Seitenlinie.`,
-              playerId: offender.id,
-            });
+            events.push(
+              makeMatchEvent(
+                nextMin,
+                'RED',
+                side,
+                `${alreadyYellow ? 'GELB-ROT' : 'ROTE KARTE'} für ${getPlayerName(offender)} (${
+                  side === 'HOME' ? homeClub.shortName : awayClub.shortName
+                })! Überhartes Einsteigen an der Seitenlinie.`,
+                { playerId: offender.id }
+              )
+            );
           } else {
             if (side === 'HOME') stats.homeYellows += 1;
             else stats.awayYellows += 1;
             if (isUserFoul) userYellows.push(offender.id);
-            events.push({
-              minute: nextMin,
-              type: 'YELLOW',
-              teamSide: side,
-              text: `Gelbe Karte für ${getPlayerName(offender)} (${
-                side === 'HOME' ? homeClub.shortName : awayClub.shortName
-              }) nach taktischem Trikotzupfer.`,
-              playerId: offender.id,
-            });
+            events.push(
+              makeMatchEvent(
+                nextMin,
+                'YELLOW',
+                side,
+                `Gelbe Karte für ${getPlayerName(offender)} (${
+                  side === 'HOME' ? homeClub.shortName : awayClub.shortName
+                }) nach taktischem Trikotzupfer.`,
+                { playerId: offender.id }
+              )
+            );
           }
         }
       } else if (nextMin === 25 || nextMin === 68) {
-        events.push({
-          minute: nextMin,
-          type: 'CHANCE',
-          teamSide: 'NEUTRAL',
-          text:
+        events.push(
+          makeMatchEvent(
+            nextMin,
+            'CHANCE',
+            'NEUTRAL',
             nextMin === 25
               ? 'Intensive Zweikämpfe im Mittelfeld – beide Trainer geben lautstark Kommandos von der Seitenlinie.'
-              : 'Die Schlussphase bahnt sich an. Erste Spieler greifen sich an die Waden.',
-        });
+              : 'Die Schlussphase bahnt sich an. Erste Spieler greifen sich an die Waden.'
+          )
+        );
       }
     }
   }
@@ -649,61 +1055,80 @@ export function stepLiveMatchMinute(session: LiveMatchSession, state: GameState)
   let maxMinutes = session.maxMinutes;
   let penaltyScore = session.penaltyScore;
   let decidedByPenalties = session.decidedByPenalties;
+  let penaltyShootout = session.penaltyShootout;
+
+  const cal = state.calendar[state.weekIndex];
 
   if (nextMin === 45 && nextPhase === 'FIRST_HALF') {
     if (session.userFixtureId) {
       nextPhase = 'HALFTIME';
-      events.push({
-        minute: 45,
-        type: 'HALFTIME',
-        teamSide: 'NEUTRAL',
-        text: `Halbzeitpfiff! Zwischenstand: ${homeGoals}:${awayGoals}. Zeit für die Kabinenansprache.`,
-      });
+      events.push(
+        makeMatchEvent(
+          45,
+          'HALFTIME',
+          'NEUTRAL',
+          `Halbzeitpfiff! Zwischenstand: ${homeGoals}:${awayGoals}. Zeit für die Kabinenansprache.`
+        )
+      );
     } else {
       nextPhase = 'SECOND_HALF';
-      events.push({
-        minute: 45,
-        type: 'HALFTIME',
-        teamSide: 'NEUTRAL',
-        text: 'Halbzeit auf allen Plätzen der Konferenz.',
-      });
+      events.push(
+        makeMatchEvent(45, 'HALFTIME', 'NEUTRAL', 'Halbzeit auf allen Plätzen der Konferenz.')
+      );
     }
   } else if (nextMin >= maxMinutes) {
-    if (session.isKnockout && session.userFixtureId && homeGoals === awayGoals && maxMinutes === 90) {
-      // Go to Extra Time!
+    // Check if match needs Extra Time at 90 minutes
+    const isPokalTie = cal.type === 'POKAL' && session.isKnockout && homeGoals === awayGoals;
+    let isRelegationLeg2Tie = false;
+
+    if (cal.type === 'RELEGATION' && cal.relegationLeg === 2 && session.isKnockout) {
+      // In Leg 2: Home is Club 3 (L2), Away is Club 16 (L1)
+      const leg1 = state.relegationFixtures.find((f) => f.round === 1);
+      const club3Total = (leg1?.awayGoals ?? 0) + homeGoals;
+      const club16Total = (leg1?.homeGoals ?? 0) + awayGoals;
+      isRelegationLeg2Tie = club3Total === club16Total;
+    }
+
+    if (maxMinutes === 90 && session.userFixtureId && (isPokalTie || isRelegationLeg2Tie)) {
+      // Go to Extra Time (2 x 15 minutes)!
       maxMinutes = 120;
       nextPhase = 'EXTRA_TIME';
-      events.push({
-        minute: 90,
-        type: 'HALFTIME',
-        teamSide: 'NEUTRAL',
-        text: '90 Minuten vorbei – Unentschieden! Es geht in die Verlängerung (2 × 15 Minuten)!',
-      });
-    } else if (session.isKnockout && session.userFixtureId && homeGoals === awayGoals && maxMinutes === 120) {
-      // Penalty Shootout!
-      const hPen = 4 + Math.floor(Math.random() * 2);
-      const aPen = hPen === 5 ? (Math.random() < 0.5 ? 4 : 3) : 5;
-      decidedByPenalties = true;
-      penaltyScore = `${hPen}:${aPen}`;
-      nextPhase = 'FULLTIME';
-      events.push({
-        minute: 120,
-        type: 'FULLTIME',
-        teamSide: hPen > aPen ? 'HOME' : 'AWAY',
-        text: `NERVENKRIEG VOM PUNKT! Das Elfmeterschießen endet ${penaltyScore} (${
-          hPen > aPen ? state.clubs[session.homeClubId!].name : state.clubs[session.awayClubId!].name
-        } jubelt)!`,
-      });
+      events.push(
+        makeMatchEvent(
+          90,
+          'HALFTIME',
+          'NEUTRAL',
+          isRelegationLeg2Tie
+            ? '90 Minuten vorbei – Gesamtergebnis ausgeglichen! Es geht in die Verlängerung (2 × 15 Minuten)!'
+            : '90 Minuten vorbei – Unentschieden! Es geht in die Verlängerung (2 × 15 Minuten)!'
+        )
+      );
+    } else if (maxMinutes === 120 && session.userFixtureId && (isPokalTie || isRelegationLeg2Tie)) {
+      // Still tied after Extra Time: Transition to animated PENALTIES phase!
+      nextPhase = 'PENALTIES';
+      const homeClub = state.clubs[session.homeClubId!];
+      const awayClub = state.clubs[session.awayClubId!];
+      penaltyShootout = initPenaltyShootout(session, homeClub, awayClub, state.players);
+      events.push(
+        makeMatchEvent(
+          120,
+          'HALFTIME',
+          'NEUTRAL',
+          '120 Minuten gespielt – Gleichstand! Nervenkrieg vom Punkt: Elfmeterschießen!'
+        )
+      );
     } else {
       nextPhase = 'FULLTIME';
-      events.push({
-        minute: nextMin,
-        type: 'FULLTIME',
-        teamSide: 'NEUTRAL',
-        text: session.userFixtureId
-          ? `Schlusspfiff! Endstand ${homeGoals}:${awayGoals}.`
-          : 'Schlusspfiff in der Konferenz!',
-      });
+      events.push(
+        makeMatchEvent(
+          nextMin,
+          'FULLTIME',
+          'NEUTRAL',
+          session.userFixtureId
+            ? `Schlusspfiff! Endstand ${homeGoals}:${awayGoals}.`
+            : 'Schlusspfiff in der Konferenz!'
+        )
+      );
     }
   }
 
@@ -716,6 +1141,7 @@ export function stepLiveMatchMinute(session: LiveMatchSession, state: GameState)
     awayGoals,
     penaltyScore,
     decidedByPenalties,
+    penaltyShootout,
     events,
     stats,
     conference,
@@ -731,12 +1157,15 @@ export function fastForwardMatchToEnd(session: LiveMatchSession, state: GameStat
   let curr = { ...session };
   if (curr.phase === 'PRE_MATCH') curr.phase = 'FIRST_HALF';
   let guard = 0;
-  while (curr.phase !== 'FULLTIME' && guard < 150) {
+  while (curr.phase !== 'FULLTIME' && guard < 180) {
     guard += 1;
     if (curr.phase === 'HALFTIME') {
       curr = applyHalftimeSpeech(curr, 'ANALYZE');
+    } else if (curr.phase === 'PENALTIES') {
+      curr = stepPenaltyKick(curr, state);
+    } else {
+      curr = stepLiveMatchMinute(curr, state);
     }
-    curr = stepLiveMatchMinute(curr, state);
   }
   return curr;
 }
@@ -765,7 +1194,9 @@ export function finalizeMatchdayResults(session: LiveMatchSession, state: GameSt
           attendance: session.attendance,
           decidedByPenalties: session.decidedByPenalties,
           penaltyScore: session.penaltyScore,
-          summaryHighlights: session.events.filter((e) => e.type === 'GOAL' || e.type === 'RED').map((e) => `${e.minute}' ${e.text}`),
+          summaryHighlights: session.events
+            .filter((e) => e.type === 'GOAL' || e.type === 'RED')
+            .map((e) => `${e.minute}' ${e.text}`),
         };
       }
 
@@ -777,12 +1208,15 @@ export function finalizeMatchdayResults(session: LiveMatchSession, state: GameSt
         let ag = conf.awayGoals;
         let decidedByPenalties = false;
         let penaltyScore: string | undefined;
+
         if (isKnockout && hg === ag) {
-          decidedByPenalties = true;
-          const hPen = 4 + Math.floor(Math.random() * 2);
-          const aPen = hPen === 5 ? 4 : 5;
-          penaltyScore = `${hPen}:${aPen}`;
+          const res = resolveKnockoutDraw(home, away, nextPlayers, hg, ag);
+          hg = res.homeGoals;
+          ag = res.awayGoals;
+          decidedByPenalties = res.decidedByPenalties;
+          penaltyScore = res.penaltyScore;
         }
+
         return {
           ...fix,
           homeGoals: hg,
@@ -820,12 +1254,83 @@ export function finalizeMatchdayResults(session: LiveMatchSession, state: GameSt
   } else if (cal.type === 'POKAL') {
     pokalFixtures = applyFixtureUpdates(pokalFixtures, true);
   } else if (cal.type === 'RELEGATION') {
-    relegationFixtures = applyFixtureUpdates(relegationFixtures, true);
+    const legNum: 1 | 2 = cal.relegationLeg ?? (state.relegationFixtures[0]?.played ? 2 : 1);
+    if (legNum === 1) {
+      // Leg 1 is 90 mins, no extra time/penalties
+      relegationFixtures = state.relegationFixtures.map((f) => {
+        if (f.round !== 1 || f.played) return f;
+        if (f.id === session.userFixtureId) {
+          return {
+            ...f,
+            homeGoals: session.homeGoals,
+            awayGoals: session.awayGoals,
+            played: true,
+            attendance: session.attendance,
+          };
+        }
+        const sim = simulateQuickMatch(f, nextClubs, nextPlayers, false);
+        return {
+          ...f,
+          homeGoals: sim.homeGoals,
+          awayGoals: sim.awayGoals,
+          played: true,
+          attendance: sim.attendance,
+        };
+      });
+    } else {
+      // Leg 2: check aggregate score with Leg 1
+      const leg1 = state.relegationFixtures.find((f) => f.round === 1);
+      relegationFixtures = state.relegationFixtures.map((f) => {
+        if (f.round !== 2 || f.played) return f;
+        if (f.id === session.userFixtureId) {
+          return {
+            ...f,
+            homeGoals: session.homeGoals,
+            awayGoals: session.awayGoals,
+            played: true,
+            attendance: session.attendance,
+            decidedByPenalties: session.decidedByPenalties,
+            penaltyScore: session.penaltyScore,
+          };
+        }
+        // AI match simulation for Leg 2:
+        const home = nextClubs[f.homeClubId];
+        const away = nextClubs[f.awayClubId];
+        const sim = simulateQuickMatch(f, nextClubs, nextPlayers, false);
+        let hg = sim.homeGoals;
+        let ag = sim.awayGoals;
+        let decidedByPenalties = false;
+        let penaltyScore: string | undefined;
+
+        // In Leg 2: Home is Club 3, Away is Club 16
+        const goals3 = (leg1?.awayGoals ?? 0) + hg;
+        const goals16 = (leg1?.homeGoals ?? 0) + ag;
+        if (goals3 === goals16) {
+          const res = resolveKnockoutDraw(home, away, nextPlayers, hg, ag);
+          hg = res.homeGoals;
+          ag = res.awayGoals;
+          decidedByPenalties = res.decidedByPenalties;
+          penaltyScore = res.penaltyScore;
+        }
+
+        return {
+          ...f,
+          homeGoals: hg,
+          awayGoals: ag,
+          played: true,
+          attendance: sim.attendance,
+          decidedByPenalties,
+          penaltyScore,
+        };
+      });
+    }
   }
 
   // Credit goal scorers & match stats for ALL clubs on LIGA matchdays (keeps Torjägerkanone realistic!)
   if (cal.type === 'LIGA') {
-    const playedThisRound = [...fixturesL1, ...fixturesL2].filter((f) => f.round === cal.leagueRound && f.played && f.id !== session.userFixtureId);
+    const playedThisRound = [...fixturesL1, ...fixturesL2].filter(
+      (f) => f.round === cal.leagueRound && f.played && f.id !== session.userFixtureId
+    );
     playedThisRound.forEach((f) => {
       [
         { clubId: f.homeClubId, goals: f.homeGoals ?? 0 },
@@ -1005,7 +1510,6 @@ export function finalizeMatchdayResults(session: LiveMatchSession, state: GameSt
   if (session.userTactics) {
     userClub.tactics = {
       ...session.userTactics,
-      // Restore original starting lineup from before in-match subs or keep? Keeping current tactical settings, restore available XI cleanly!
       lineupIds: userClub.tactics.lineupIds,
     };
   }
@@ -1049,7 +1553,7 @@ export function finalizeMatchdayResults(session: LiveMatchSession, state: GameSt
   return {
     ...nextState,
     weekIndex: nextWeekIdx,
-    phase: fired ? 'SEASON_END' : 'OFFICE',
+    phase: fired ? 'DISMISSED' : 'OFFICE',
     manager: {
       ...nextState.manager,
       fired,

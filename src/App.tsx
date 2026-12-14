@@ -1,4 +1,9 @@
-import { useState } from 'react';
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { useRef, useState } from 'react';
 import {
   Award,
   Briefcase,
@@ -58,6 +63,7 @@ export default function App() {
   const [gameState, setGameState] = useState<GameState | null>(null);
   const [activeTab, setActiveTab] = useState<StudioTab>('OVERVIEW');
   const [saveModalOpen, setSaveModalOpen] = useState(false);
+  const tacticsDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const handleStartNewCareer = (clubId: string, managerName: string) => {
     const initial = createInitialGameState(clubId, managerName);
@@ -83,8 +89,15 @@ export default function App() {
     const progressed = processWeeklyProgress(gameState);
     const currentCal = progressed.calendar[progressed.weekIndex];
 
-    // If Winterpause and no pending event, immediately advance weekIndex to next week cleanly
+    // If Winterpause and pending event, keep weekIndex on winterpause so modal shows up
     if (currentCal?.type === 'WINTERPAUSE') {
+      if (progressed.pendingEvent) {
+        setGameState({
+          ...progressed,
+          phase: 'OFFICE',
+        });
+        return;
+      }
       const nextIdx = Math.min(progressed.calendar.length - 1, progressed.weekIndex + 1);
       const updated: GameState = {
         ...progressed,
@@ -107,6 +120,7 @@ export default function App() {
   const handleEventChoice = (option: EventOption): string => {
     if (!gameState) return '';
     const { nextState, responseText } = applyWeeklyEventChoice(gameState, option);
+    saveGameToSlot(nextState, AUTO_SAVE_SLOT_ID);
     setGameState(nextState);
     return responseText;
   };
@@ -114,10 +128,23 @@ export default function App() {
   const handleCloseEventModal = () => {
     if (!gameState) return;
     const cal = gameState.calendar[gameState.weekIndex];
-    const shouldGoToMatchday = cal && cal.type !== 'WINTERPAUSE';
+    const isWinterpause = cal && cal.type === 'WINTERPAUSE';
+    if (isWinterpause) {
+      const nextIdx = Math.min(gameState.calendar.length - 1, gameState.weekIndex + 1);
+      const nextState: GameState = {
+        ...gameState,
+        weekIndex: nextIdx,
+        phase: 'OFFICE',
+        pendingEvent: null,
+      };
+      saveGameToSlot(nextState, AUTO_SAVE_SLOT_ID);
+      setGameState(nextState);
+      return;
+    }
     const nextState: GameState = {
       ...gameState,
-      phase: shouldGoToMatchday ? 'MATCHDAY' : 'OFFICE',
+      phase: 'MATCHDAY',
+      pendingEvent: null,
     };
     setGameState(nextState);
   };
@@ -154,24 +181,35 @@ export default function App() {
   const cal = gameState.calendar[gameState.weekIndex];
 
   const handleUpdateTactics = (tactics: Tactics) => {
-    setGameState((prev) =>
-      prev
-        ? {
-            ...prev,
-            clubs: {
-              ...prev.clubs,
-              [prev.userClubId]: {
-                ...prev.clubs[prev.userClubId],
-                tactics,
-              },
-            },
-          }
-        : prev
-    );
+    setGameState((prev) => {
+      if (!prev) return prev;
+      const next: GameState = {
+        ...prev,
+        clubs: {
+          ...prev.clubs,
+          [prev.userClubId]: {
+            ...prev.clubs[prev.userClubId],
+            tactics,
+          },
+        },
+      };
+      if (tacticsDebounceRef.current) {
+        clearTimeout(tacticsDebounceRef.current);
+      }
+      tacticsDebounceRef.current = setTimeout(() => {
+        saveGameToSlot(next, AUTO_SAVE_SLOT_ID);
+      }, 1000);
+      return next;
+    });
   };
 
   const handleUpdateSchedule = (trainingSchedule: WeeklySchedule) => {
-    setGameState((prev) => (prev ? { ...prev, trainingSchedule } : prev));
+    setGameState((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev, trainingSchedule };
+      saveGameToSlot(next, AUTO_SAVE_SLOT_ID);
+      return next;
+    });
   };
 
   const handleToggleTransferList = (playerId: string, askingPrice?: number) => {
@@ -179,7 +217,7 @@ export default function App() {
       if (!prev) return prev;
       const p = prev.players[playerId];
       if (!p) return prev;
-      return {
+      const next: GameState = {
         ...prev,
         players: {
           ...prev.players,
@@ -190,26 +228,43 @@ export default function App() {
           },
         },
       };
+      saveGameToSlot(next, AUTO_SAVE_SLOT_ID);
+      return next;
     });
   };
 
   const handleRenewContract = (playerId: string, newSalary: number, years: number) => {
-    setGameState((prev) => (prev ? renewPlayerContract(prev, playerId, newSalary, years) : prev));
+    setGameState((prev) => {
+      if (!prev) return prev;
+      const next = renewPlayerContract(prev, playerId, newSalary, years);
+      saveGameToSlot(next, AUTO_SAVE_SLOT_ID);
+      return next;
+    });
   };
 
   const handleCompleteTransfer = (playerId: string, fee: number, salary: number, years: number) => {
-    setGameState((prev) => (prev ? finalizePlayerPurchase(prev, playerId, fee, salary, years) : prev));
+    setGameState((prev) => {
+      if (!prev) return prev;
+      const next = finalizePlayerPurchase(prev, playerId, fee, salary, years);
+      saveGameToSlot(next, AUTO_SAVE_SLOT_ID);
+      return next;
+    });
   };
 
   const handleSellPlayer = (playerId: string, price: number) => {
-    setGameState((prev) => (prev ? sellUserPlayer(prev, playerId, price) : prev));
+    setGameState((prev) => {
+      if (!prev) return prev;
+      const next = sellUserPlayer(prev, playerId, price);
+      saveGameToSlot(next, AUTO_SAVE_SLOT_ID);
+      return next;
+    });
   };
 
   const handleUpdateTicketPrices = (standing: number, seated: number, vip: number) => {
     setGameState((prev) => {
       if (!prev) return prev;
       const c = prev.clubs[prev.userClubId];
-      return {
+      const next: GameState = {
         ...prev,
         clubs: {
           ...prev.clubs,
@@ -224,6 +279,8 @@ export default function App() {
           },
         },
       };
+      saveGameToSlot(next, AUTO_SAVE_SLOT_ID);
+      return next;
     });
   };
 
@@ -232,7 +289,7 @@ export default function App() {
       if (!prev) return prev;
       const c = prev.clubs[prev.userClubId];
       if (c.balance < cost || c.stadium.activeUpgrade) return prev;
-      return {
+      const next: GameState = {
         ...prev,
         clubs: {
           ...prev.clubs,
@@ -246,6 +303,8 @@ export default function App() {
           },
         },
       };
+      saveGameToSlot(next, AUTO_SAVE_SLOT_ID);
+      return next;
     });
   };
 
@@ -254,7 +313,7 @@ export default function App() {
       if (!prev) return prev;
       const c = prev.clubs[prev.userClubId];
       if (c.balance < 50000) return prev;
-      return {
+      const next: GameState = {
         ...prev,
         clubs: {
           ...prev.clubs,
@@ -265,6 +324,8 @@ export default function App() {
           },
         },
       };
+      saveGameToSlot(next, AUTO_SAVE_SLOT_ID);
+      return next;
     });
   };
 
@@ -272,7 +333,7 @@ export default function App() {
     setGameState((prev) => {
       if (!prev) return prev;
       const c = prev.clubs[prev.userClubId];
-      return {
+      const next: GameState = {
         ...prev,
         clubs: {
           ...prev.clubs,
@@ -283,6 +344,8 @@ export default function App() {
           },
         },
       };
+      saveGameToSlot(next, AUTO_SAVE_SLOT_ID);
+      return next;
     });
   };
 
@@ -290,13 +353,15 @@ export default function App() {
     setGameState((prev) => {
       if (!prev) return prev;
       const c = prev.clubs[prev.userClubId];
-      return {
+      const next: GameState = {
         ...prev,
         clubs: {
           ...prev.clubs,
           [c.id]: { ...c, sponsor },
         },
       };
+      saveGameToSlot(next, AUTO_SAVE_SLOT_ID);
+      return next;
     });
   };
 
@@ -466,19 +531,44 @@ export default function App() {
             <YouthAcademyView
               state={gameState}
               onStartScoutingMission={(region) =>
-                setGameState((prev) => (prev ? runScoutingMission(prev, region) : prev))
+                setGameState((prev) => {
+                  if (!prev) return prev;
+                  const next = runScoutingMission(prev, region);
+                  saveGameToSlot(next, AUTO_SAVE_SLOT_ID);
+                  return next;
+                })
               }
               onBoostScouting={(id) =>
-                setGameState((prev) => (prev ? boostProspectScouting(prev, id) : prev))
+                setGameState((prev) => {
+                  if (!prev) return prev;
+                  const next = boostProspectScouting(prev, id);
+                  saveGameToSlot(next, AUTO_SAVE_SLOT_ID);
+                  return next;
+                })
               }
               onSetScoutTarget={(id) =>
-                setGameState((prev) => (prev ? setActiveScoutTarget(prev, id) : prev))
+                setGameState((prev) => {
+                  if (!prev) return prev;
+                  const next = setActiveScoutTarget(prev, id);
+                  saveGameToSlot(next, AUTO_SAVE_SLOT_ID);
+                  return next;
+                })
               }
               onPromoteProspect={(id) =>
-                setGameState((prev) => (prev ? promoteYouthProspect(prev, id) : prev))
+                setGameState((prev) => {
+                  if (!prev) return prev;
+                  const next = promoteYouthProspect(prev, id);
+                  saveGameToSlot(next, AUTO_SAVE_SLOT_ID);
+                  return next;
+                })
               }
               onReleaseProspect={(id) =>
-                setGameState((prev) => (prev ? releaseYouthProspect(prev, id) : prev))
+                setGameState((prev) => {
+                  if (!prev) return prev;
+                  const next = releaseYouthProspect(prev, id);
+                  saveGameToSlot(next, AUTO_SAVE_SLOT_ID);
+                  return next;
+                })
               }
               onNavigateFinances={() => setActiveTab('FINANCES')}
             />
@@ -503,10 +593,23 @@ export default function App() {
           {activeTab === 'COMPETITIONS' && <CompetitionsView state={gameState} />}
           {activeTab === 'CLUB_PRESS' && (
             <ClubPressView
+              key={`club_press_${gameState.userClubId}_${gameState.lastSavedAt ?? ''}`}
               state={gameState}
-              onBookTrainingCamp={(tier) => setGameState((prev) => (prev ? bookTrainingCamp(prev, tier) : prev))}
+              onBookTrainingCamp={(tier) =>
+                setGameState((prev) => {
+                  if (!prev) return prev;
+                  const next = bookTrainingCamp(prev, tier);
+                  saveGameToSlot(next, AUTO_SAVE_SLOT_ID);
+                  return next;
+                })
+              }
               onToggleAudio={() =>
-                setGameState((prev) => (prev ? { ...prev, audioEnabled: !prev.audioEnabled } : prev))
+                setGameState((prev) => {
+                  if (!prev) return prev;
+                  const next = { ...prev, audioEnabled: !prev.audioEnabled };
+                  saveGameToSlot(next, AUTO_SAVE_SLOT_ID);
+                  return next;
+                })
               }
               onUpdateClubDetails={(clubId, updates) => {
                 setGameState((prev) => {
@@ -588,11 +691,26 @@ export default function App() {
         />
       )}
 
-      {gameState.phase === 'SEASON_END' && (
+      {(gameState.phase === 'SEASON_END' || gameState.phase === 'DISMISSED') && (
         <SeasonEndModal
           state={gameState}
           onStartNextSeason={(newClubId) => {
             const next = transitionToNextSeason(gameState, newClubId);
+            saveGameToSlot(next, AUTO_SAVE_SLOT_ID);
+            setGameState(next);
+            setActiveTab('OVERVIEW');
+          }}
+          onAcceptMidSeasonJob={(clubId) => {
+            const next: GameState = {
+              ...gameState,
+              userClubId: clubId,
+              phase: 'OFFICE',
+              manager: {
+                ...gameState.manager,
+                fired: false,
+                boardConfidence: 50,
+              },
+            };
             saveGameToSlot(next, AUTO_SAVE_SLOT_ID);
             setGameState(next);
             setActiveTab('OVERVIEW');

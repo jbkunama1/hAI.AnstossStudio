@@ -117,10 +117,12 @@ export const CompetitionsView: React.FC<CompetitionsViewProps> = ({ state }) => 
                         className={`py-2.5 pr-3 font-mono tabular-nums ${
                           pos === 1
                             ? 'text-emerald-400 font-bold'
-                            : (view === 'L1' && pos >= 17) || (view === 'L2' && pos >= 17)
+                            : (view === 'L1' && pos >= 17)
                             ? 'text-red-400'
                             : (view === 'L1' && pos === 16) || (view === 'L2' && pos === 3)
                             ? 'text-amber-400'
+                            : view === 'L2' && pos <= 2
+                            ? 'text-emerald-400 font-semibold'
                             : 'text-slate-400'
                         }`}
                       >

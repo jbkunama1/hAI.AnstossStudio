@@ -10,6 +10,7 @@ import {
 } from '../data/database';
 import { Club, GameState, LeagueTableRow, MatchFixture, Player, SeasonHistoryEntry } from '../types/game';
 import { autoPickLineup } from './tactics';
+import { generateSponsorOffers, postFinance } from './weeklyEngine';
 import { createInitialYouthAcademy, createYouthProspect } from './youthEngine';
 
 export function computeLeagueTable(
@@ -357,9 +358,19 @@ export function transitionToNextSeason(state: GameState, newClubIdOverride?: str
   const activeUserClubId = newClubIdOverride ?? state.userClubId;
   const activeUserClub = nextClubs[activeUserClubId];
 
-  // TV money distribution at season start
+  const isChampionL1 = tableL1[0]?.clubId === userClubBefore.id;
+  const isPokalWinner = state.pokalWinnerId === userClubBefore.id;
+  let titleBonus = 0;
+  if (isChampionL1 && userClubBefore.sponsor.titleBonus > 0) {
+    titleBonus += userClubBefore.sponsor.titleBonus;
+  }
+  if (isPokalWinner && userClubBefore.sponsor.titleBonus > 0) {
+    titleBonus += userClubBefore.sponsor.titleBonus;
+  }
+
+  // TV money distribution at season start for AI clubs
   Object.values(nextClubs).forEach((c) => {
-    if (c.isAmateur) return;
+    if (c.isAmateur || c.id === activeUserClubId) return;
     c.balance += c.league === 1 ? 6500000 : 2400000;
   });
 
@@ -375,7 +386,7 @@ export function transitionToNextSeason(state: GameState, newClubIdOverride?: str
   const goalMet = userRankIdx + 1 <= userClubBefore.targetMinRank;
   const nextBoardConf = newClubIdOverride ? 75 : goalMet ? 82 : 62;
 
-  return {
+  let nextState: GameState = {
     ...state,
     season: nextSeason,
     weekIndex: 0,
@@ -419,6 +430,7 @@ export function transitionToNextSeason(state: GameState, newClubIdOverride?: str
         (state.pokalWinnerId === userClubBefore.id ? 1 : 0),
     },
     history: [historyEntry, ...state.history],
+    sponsorOffers: generateSponsorOffers(activeUserClub, nextSeason, 1),
     news: [
       {
         id: `news_s${nextSeason}_start`,
@@ -432,4 +444,25 @@ export function transitionToNextSeason(state: GameState, newClubIdOverride?: str
       ...state.news,
     ].slice(0, 60),
   };
+
+  if (titleBonus > 0) {
+    nextState = postFinance(nextState, {
+      category: 'SPONSOR',
+      amount: titleBonus,
+      label: isChampionL1 && isPokalWinner
+        ? 'Sponsoren-Titelprämie (Double: Meisterschaft & Pokal)'
+        : isChampionL1
+        ? 'Sponsoren-Titelprämie (Deutsche Meisterschaft)'
+        : 'Sponsoren-Titelprämie (Vereinspokal)',
+    });
+  }
+
+  const userTvMoney = activeUserClub.league === 1 ? 6500000 : 2400000;
+  nextState = postFinance(nextState, {
+    category: 'TV',
+    amount: userTvMoney,
+    label: `TV-Gelder ${activeUserClub.league}. Liga`,
+  });
+
+  return nextState;
 }

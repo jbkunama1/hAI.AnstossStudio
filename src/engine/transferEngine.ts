@@ -1,5 +1,6 @@
 import { getPlayerFullName } from '../data/database';
 import { GameState, Player } from '../types/game';
+import { postFinance } from './weeklyEngine';
 
 export interface NegotiationState {
   player: Player;
@@ -12,7 +13,20 @@ export interface NegotiationState {
   feedback: string;
 }
 
-export function startNegotiation(player: Player): NegotiationState {
+export function startNegotiation(player: Player, userClubTransferBan?: boolean): NegotiationState {
+  if (userClubTransferBan) {
+    return {
+      player,
+      clubFeeOffer: 0,
+      salaryOffer: 0,
+      contractYears: 1,
+      mood: 0,
+      round: 1,
+      status: 'WALKED_AWAY',
+      feedback: 'Transfersperre: Wegen Überschuldung darf Ihr Verein derzeit keine Spieler verpflichten.',
+    };
+  }
+
   const isFreeAgent = !player.clubId;
   const initialFee = isFreeAgent ? 0 : Math.round((player.askingPrice * 0.95) / 10000) * 10000;
   const initialSalary = Math.round((player.salary * 1.08) / 500) * 500;
@@ -129,16 +143,16 @@ export function finalizePlayerPurchase(
 ): GameState {
   const player = state.players[playerId];
   const userClub = state.clubs[state.userClubId];
-  if (!player || !userClub || userClub.balance < fee) return state;
+  if (!player || !userClub || userClub.transferBan || userClub.balance < fee) return state;
 
-  const nextClubs = { ...state.clubs };
-  const nextPlayers = { ...state.players };
+  const stateAfterFinance = postFinance(state, {
+    category: 'TRANSFERS',
+    amount: -fee,
+    label: `Spielerkauf: ${getPlayerFullName(player)}`,
+  });
 
-  // Deduct from user club, credit seller club if applicable
-  nextClubs[userClub.id] = {
-    ...userClub,
-    balance: userClub.balance - fee,
-  };
+  const nextClubs = { ...stateAfterFinance.clubs };
+  const nextPlayers = { ...stateAfterFinance.players };
 
   if (player.clubId && nextClubs[player.clubId]) {
     const seller = nextClubs[player.clubId];
@@ -163,7 +177,7 @@ export function finalizePlayerPurchase(
 
   const currentWeek = state.calendar[state.weekIndex]?.week ?? state.weekIndex + 1;
   return {
-    ...state,
+    ...stateAfterFinance,
     clubs: nextClubs,
     players: nextPlayers,
     news: [
@@ -178,7 +192,7 @@ export function finalizePlayerPurchase(
         }zu ${userClub.name}.`,
         important: true,
       },
-      ...state.news,
+      ...stateAfterFinance.news,
     ].slice(0, 60),
   };
 }
@@ -192,20 +206,31 @@ export function sellUserPlayer(state: GameState, playerId: string, agreedPrice: 
   const buyer = aiBuyers.sort((a, b) => b.balance - a.balance)[Math.floor(Math.random() * Math.min(8, aiBuyers.length))];
   if (!buyer) return state;
 
-  const nextClubs = { ...state.clubs };
-  const nextPlayers = { ...state.players };
+  const stateAfterFinance = postFinance(state, {
+    category: 'TRANSFERS',
+    amount: agreedPrice,
+    label: `Spielerverkauf: ${getPlayerFullName(player)}`,
+  });
+
+  const nextClubs = { ...stateAfterFinance.clubs };
+  const nextPlayers = { ...stateAfterFinance.players };
+  const updatedUserClub = nextClubs[state.userClubId];
 
   nextClubs[userClub.id] = {
-    ...userClub,
-    balance: userClub.balance + agreedPrice,
+    ...updatedUserClub,
     tactics: {
-      ...userClub.tactics,
-      lineupIds: userClub.tactics.lineupIds.map((id) => (id === player.id ? null : id)),
-      captainId: userClub.tactics.captainId === player.id ? null : userClub.tactics.captainId,
-      penaltyTakerId: userClub.tactics.penaltyTakerId === player.id ? null : userClub.tactics.penaltyTakerId,
-      freeKickTakerId: userClub.tactics.freeKickTakerId === player.id ? null : userClub.tactics.freeKickTakerId,
-      cornerTakerId: userClub.tactics.cornerTakerId === player.id ? null : userClub.tactics.cornerTakerId,
+      ...updatedUserClub.tactics,
+      lineupIds: updatedUserClub.tactics.lineupIds.map((id) => (id === player.id ? null : id)),
+      captainId: updatedUserClub.tactics.captainId === player.id ? null : updatedUserClub.tactics.captainId,
+      penaltyTakerId: updatedUserClub.tactics.penaltyTakerId === player.id ? null : updatedUserClub.tactics.penaltyTakerId,
+      freeKickTakerId: updatedUserClub.tactics.freeKickTakerId === player.id ? null : updatedUserClub.tactics.freeKickTakerId,
+      cornerTakerId: updatedUserClub.tactics.cornerTakerId === player.id ? null : updatedUserClub.tactics.cornerTakerId,
     },
+  };
+
+  nextClubs[buyer.id] = {
+    ...buyer,
+    balance: buyer.balance - agreedPrice,
   };
 
   nextPlayers[player.id] = {
@@ -216,7 +241,7 @@ export function sellUserPlayer(state: GameState, playerId: string, agreedPrice: 
 
   const currentWeek = state.calendar[state.weekIndex]?.week ?? state.weekIndex + 1;
   return {
-    ...state,
+    ...stateAfterFinance,
     clubs: nextClubs,
     players: nextPlayers,
     news: [
@@ -228,7 +253,7 @@ export function sellUserPlayer(state: GameState, playerId: string, agreedPrice: 
         title: `Abgang: ${getPlayerFullName(player)} zu ${buyer.name}`,
         body: `Der Transfer bringt ${agreedPrice.toLocaleString('de-DE')} € in die Vereinskasse.`,
       },
-      ...state.news,
+      ...stateAfterFinance.news,
     ].slice(0, 60),
   };
 }

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Sparkles } from 'lucide-react';
+import { PRESSING_CONFIG } from '../data/balanceConfig';
 import { getPlayerName } from '../data/database';
 import {
   EFFORT_LABELS,
@@ -311,6 +312,7 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ state, onUpdateTactics
                   <button
                     type="button"
                     onClick={() => onUpdateTactics({ ...tactics, offsideTrap: !tactics.offsideTrap })}
+                    title="Senkt die gegnerische Chancenrate um 6,5%. Risiko: 5% Durchbruch pro Chance mit +15% Torchance."
                     className={`flex-1 py-2 px-3 rounded-lg border text-xs font-medium transition-colors ${
                       tactics.offsideTrap
                         ? 'bg-emerald-500/15 border-emerald-500/60 text-white'
@@ -319,17 +321,27 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ state, onUpdateTactics
                   >
                     Abseitsfalle: {tactics.offsideTrap ? 'An' : 'Aus'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => onUpdateTactics({ ...tactics, pressing: !tactics.pressing })}
-                    className={`flex-1 py-2 px-3 rounded-lg border text-xs font-medium transition-colors ${
-                      tactics.pressing
-                        ? 'bg-emerald-500/15 border-emerald-500/60 text-white'
-                        : 'bg-[#0B1117]/60 border-white/8 text-slate-400'
-                    }`}
-                  >
-                    Pressing: {tactics.pressing ? 'An' : 'Aus'}
-                  </button>
+
+                  <div className="flex-1">
+                    <label className="block text-[11px] text-slate-400 mb-1">Pressing</label>
+                    <div className="flex bg-[#0B1117] border border-white/12 rounded-lg p-0.5">
+                      {(['NIEDRIG', 'MITTEL', 'HOCH'] as const).map((lvl) => (
+                        <button
+                          key={lvl}
+                          type="button"
+                          onClick={() => onUpdateTactics({ ...tactics, pressing: lvl })}
+                          title={PRESSING_CONFIG.LABELS[lvl].desc}
+                          className={`flex-1 py-1 text-[11px] font-medium rounded transition-colors ${
+                            tactics.pressing === lvl
+                              ? 'bg-emerald-600 text-white'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {PRESSING_CONFIG.LABELS[lvl].short}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -337,10 +349,10 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ state, onUpdateTactics
             {/* Set-piece takers & Captain */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 border-t border-white/10">
               {[
-                { key: 'captainId' as const, label: 'Kapitän' },
-                { key: 'penaltyTakerId' as const, label: 'Elfmeter' },
-                { key: 'freeKickTakerId' as const, label: 'Freistoß' },
-                { key: 'cornerTakerId' as const, label: 'Ecken' },
+                { key: 'captainId' as const, label: 'Kapitän (+4 Moral)' },
+                { key: 'penaltyTakerId' as const, label: 'Elfmeter (Knipser/Spezi)' },
+                { key: 'freeKickTakerId' as const, label: 'Freistoß (+12%)' },
+                { key: 'cornerTakerId' as const, label: 'Ecken (Flankengott)' },
               ].map((role) => (
                 <div key={role.key}>
                   <label className="block text-[11px] text-slate-400 mb-1">{role.label}</label>

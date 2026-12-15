@@ -37,7 +37,7 @@ import { transitionToNextSeason } from './engine/seasonEngine';
 import { playUiTick } from './engine/sound';
 import { AUTO_SAVE_SLOT_ID, loadGameFromSlot, saveGameToSlot } from './engine/storage';
 import { finalizePlayerPurchase, renewPlayerContract, sellUserPlayer } from './engine/transferEngine';
-import { applyWeeklyEventChoice, bookTrainingCamp, processWeeklyProgress } from './engine/weeklyEngine';
+import { applyWeeklyEventChoice, bookTrainingCamp, postFinance, processWeeklyProgress } from './engine/weeklyEngine';
 import {
   boostProspectScouting,
   createInitialYouthAcademy,
@@ -87,6 +87,17 @@ export default function App() {
     if (!gameState) return;
     playUiTick(gameState.audioEnabled);
     const progressed = processWeeklyProgress(gameState);
+
+    if (progressed.phase === 'DISMISSED') {
+      const dismissedState: GameState = {
+        ...progressed,
+        pendingEvent: null,
+      };
+      saveGameToSlot(dismissedState, AUTO_SAVE_SLOT_ID);
+      setGameState(dismissedState);
+      return;
+    }
+
     const currentCal = progressed.calendar[progressed.weekIndex];
 
     // If Winterpause and pending event, keep weekIndex on winterpause so modal shows up
@@ -289,15 +300,20 @@ export default function App() {
       if (!prev) return prev;
       const c = prev.clubs[prev.userClubId];
       if (c.balance < cost || c.stadium.activeUpgrade) return prev;
+      const booked = postFinance(prev, {
+        category: 'STADIUM_UPGRADE',
+        amount: -cost,
+        label: `Stadionausbau: ${label}`,
+      });
+      const updatedClub = booked.clubs[booked.userClubId];
       const next: GameState = {
-        ...prev,
+        ...booked,
         clubs: {
-          ...prev.clubs,
-          [c.id]: {
-            ...c,
-            balance: c.balance - cost,
+          ...booked.clubs,
+          [updatedClub.id]: {
+            ...updatedClub,
             stadium: {
-              ...c.stadium,
+              ...updatedClub.stadium,
               activeUpgrade: { id, label, weeksRemaining: weeks, totalWeeks: weeks },
             },
           },
@@ -313,14 +329,19 @@ export default function App() {
       if (!prev) return prev;
       const c = prev.clubs[prev.userClubId];
       if (c.balance < 50000) return prev;
+      const booked = postFinance(prev, {
+        category: 'STADIUM_UPKEEP',
+        amount: -50000,
+        label: 'Rasenpflege & Tiefenbelüftung',
+      });
+      const updatedClub = booked.clubs[booked.userClubId];
       const next: GameState = {
-        ...prev,
+        ...booked,
         clubs: {
-          ...prev.clubs,
-          [c.id]: {
-            ...c,
-            balance: c.balance - 50000,
-            stadium: { ...c.stadium, turfCondition: 100 },
+          ...booked.clubs,
+          [updatedClub.id]: {
+            ...updatedClub,
+            stadium: { ...updatedClub.stadium, turfCondition: 100 },
           },
         },
       };
@@ -333,14 +354,22 @@ export default function App() {
     setGameState((prev) => {
       if (!prev) return prev;
       const c = prev.clubs[prev.userClubId];
+      const booked = postFinance(prev, {
+        category: 'CREDIT',
+        amount,
+        label:
+          amount > 0
+            ? `Kreditaufnahme (+${formatCompactEuro(amount)})`
+            : `Kredittilgung (-${formatCompactEuro(Math.abs(amount))})`,
+      });
+      const updatedClub = booked.clubs[booked.userClubId];
       const next: GameState = {
-        ...prev,
+        ...booked,
         clubs: {
-          ...prev.clubs,
-          [c.id]: {
-            ...c,
-            balance: c.balance + amount,
-            loanDebt: Math.max(0, c.loanDebt + amount),
+          ...booked.clubs,
+          [updatedClub.id]: {
+            ...updatedClub,
+            loanDebt: Math.max(0, updatedClub.loanDebt + amount),
           },
         },
       };
@@ -353,12 +382,14 @@ export default function App() {
     setGameState((prev) => {
       if (!prev) return prev;
       const c = prev.clubs[prev.userClubId];
+      const nextOffers = (prev.sponsorOffers ?? []).filter((s) => s.id !== sponsor.id);
       const next: GameState = {
         ...prev,
         clubs: {
           ...prev.clubs,
           [c.id]: { ...c, sponsor },
         },
+        sponsorOffers: nextOffers,
       };
       saveGameToSlot(next, AUTO_SAVE_SLOT_ID);
       return next;

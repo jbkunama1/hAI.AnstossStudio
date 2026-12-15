@@ -3,6 +3,7 @@ import { ArrowRight, Calendar, Coins, ShieldAlert, TrendingUp, Users } from 'luc
 import { formatCompactEuro, getPlayerName } from '../data/database';
 import { computeLeagueTable, getPokalRoundLabel } from '../engine/seasonEngine';
 import { calculateTeamRatings } from '../engine/tactics';
+import { DEBT_INSOLVENCY_THRESHOLD, DEBT_TRANSFER_BAN_THRESHOLD, DEBT_WARNING_THRESHOLD } from '../engine/weeklyEngine';
 import { GameState, StudioTab } from '../types/game';
 import { ClubCrest } from './ClubCrest';
 
@@ -272,6 +273,55 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 className="text-xs font-semibold text-amber-300 hover:text-amber-200 whitespace-nowrap"
               >
                 Korrigieren
+              </button>
+            </div>
+          )}
+
+          {userClub.balance < DEBT_WARNING_THRESHOLD && (
+            <div
+              className={`p-3.5 rounded-lg border flex items-center justify-between gap-3 ${
+                userClub.balance < DEBT_INSOLVENCY_THRESHOLD
+                  ? 'bg-red-500/15 border-red-500/40 text-red-200'
+                  : userClub.transferBan
+                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+                  : 'bg-amber-500/10 border-amber-500/25 text-amber-200'
+              }`}
+            >
+              <div className="flex items-start gap-2.5 text-xs">
+                <ShieldAlert
+                  className={`w-4 h-4 shrink-0 mt-0.5 ${
+                    userClub.balance < DEBT_INSOLVENCY_THRESHOLD ? 'text-red-400' : 'text-amber-400'
+                  }`}
+                />
+                <div>
+                  <div className="font-semibold text-white">
+                    {userClub.balance < DEBT_INSOLVENCY_THRESHOLD
+                      ? 'Akute Insolvenzgefahr!'
+                      : userClub.transferBan
+                      ? 'Transfersperre wegen Überschuldung!'
+                      : 'Finanzielle Warnung: Vereinskonto überzogen'}
+                  </div>
+                  <div className="text-[11px] mt-0.5 opacity-90 leading-relaxed">
+                    {userClub.balance < DEBT_INSOLVENCY_THRESHOLD
+                      ? `Kontostand (${formatCompactEuro(userClub.balance)}) seit ${
+                          userClub.consecutiveInsolvencyWeeks ?? 1
+                        }/6 Wochen unter -5,0 Mio. €. Bei 6 Wochen droht die fristlose Entlassung durch den Aufsichtsrat!`
+                      : userClub.transferBan
+                      ? `Das Vereinskonto liegt seit ${
+                          userClub.consecutiveDebtWeeks ?? 2
+                        } Wochen unter -2,0 Mio. €. Spielerverpflichtungen sind untersagt.`
+                      : `Das Vereinskonto ist im Minus (${formatCompactEuro(
+                          userClub.balance
+                        )}). Längere Überschuldung führt zu Transfersperren und Vertrauensverlust.`}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('FINANCES')}
+                className="text-xs font-semibold text-white underline hover:no-underline whitespace-nowrap shrink-0"
+              >
+                Zu den Finanzen
               </button>
             </div>
           )}

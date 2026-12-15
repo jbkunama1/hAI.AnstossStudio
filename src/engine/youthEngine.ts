@@ -12,6 +12,7 @@ import {
   YouthAcademyState,
   YouthProspect,
 } from '../types/game';
+import { postFinance } from './weeklyEngine';
 
 const POSITIONS: Position[] = ['TW', 'IV', 'LV', 'RV', 'DM', 'ZM', 'OM', 'LA', 'RA', 'ST'];
 
@@ -156,15 +157,14 @@ export function runScoutingMission(state: GameState, region: ScoutingRegion): Ga
   const currentWeek = state.calendar[state.weekIndex]?.week ?? state.weekIndex + 1;
   const names = newProspects.map((p) => `${p.firstName} ${p.lastName} (${p.position})`).join(', ');
 
+  const stateAfterFinance = postFinance(state, {
+    category: 'YOUTH',
+    amount: -cfg.cost,
+    label: `Jugend-Scouting (${cfg.label})`,
+  });
+
   return {
-    ...state,
-    clubs: {
-      ...state.clubs,
-      [club.id]: {
-        ...club,
-        balance: club.balance - cfg.cost,
-      },
-    },
+    ...stateAfterFinance,
     youthAcademy: {
       ...academy,
       prospects: [...newProspects, ...academy.prospects],
@@ -179,7 +179,7 @@ export function runScoutingMission(state: GameState, region: ScoutingRegion): Ga
         title: `Jugend-Scouting (${cfg.label})`,
         body: `Ihre Scouts haben neue Talente für das Leistungszentrum gesichtet: ${names}.`,
       },
-      ...state.news,
+      ...stateAfterFinance.news,
     ].slice(0, 60),
   };
 }
@@ -196,15 +196,14 @@ export function boostProspectScouting(state: GameState, prospectId: string): Gam
     p.id === prospectId ? { ...p, scoutingProgress: Math.min(100, p.scoutingProgress + 45) } : p
   );
 
+  const stateAfterFinance = postFinance(state, {
+    category: 'YOUTH',
+    amount: -15000,
+    label: `Scouting-Gutachten (${target.firstName} ${target.lastName})`,
+  });
+
   return {
-    ...state,
-    clubs: {
-      ...state.clubs,
-      [club.id]: {
-        ...club,
-        balance: club.balance - 15000,
-      },
-    },
+    ...stateAfterFinance,
     youthAcademy: {
       ...academy,
       prospects: updatedProspects,

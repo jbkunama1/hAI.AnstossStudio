@@ -54,7 +54,7 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
   );
 
   const handleOpenNegotiation = (p: Player) => {
-    const initial = startNegotiation(p);
+    const initial = startNegotiation(p, Boolean(userClub.transferBan));
     setNeg(initial);
     setFeeInput(initial.clubFeeOffer);
     setSalaryInput(initial.salaryOffer);
@@ -109,6 +109,11 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
 
       {tab === 'MARKET' ? (
         <div className="bg-[#131B24] border border-white/10 rounded-xl p-5 space-y-4">
+          {userClub.transferBan && (
+            <div className="p-3.5 rounded-lg bg-red-500/15 border border-red-500/35 text-xs text-red-200">
+              <strong className="font-semibold text-white">Transfersperre aktiv:</strong> Wegen einer Überschuldung von mehr als 2 Mio. € hat der Ligaverband Ihnen Spielerverpflichtungen untersagt. Spielerverkäufe sind weiterhin möglich.
+            </div>
+          )}
           {/* Filter Toolbar */}
           <div className="flex flex-wrap items-center gap-3 pb-4 border-b border-white/10">
             <div className="relative flex-1 min-w-[210px]">
@@ -198,8 +203,9 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
                         <td className="py-2.5 pl-3 text-right">
                           <button
                             type="button"
+                            disabled={Boolean(userClub.transferBan)}
                             onClick={() => handleOpenNegotiation(p)}
-                            className="px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-semibold transition-colors whitespace-nowrap"
+                            className="px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold transition-colors whitespace-nowrap"
                           >
                             Verhandeln
                           </button>

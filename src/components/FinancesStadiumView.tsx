@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ChevronDown, ChevronRight, CheckCircle2 } from 'lucide-react';
 import { formatCompactEuro, formatEuro } from '../data/database';
 import { GameState, SponsorDeal } from '../types/game';
 
@@ -29,6 +30,7 @@ export const FinancesStadiumView: React.FC<FinancesStadiumViewProps> = ({
   onSelectSponsor,
 }) => {
   const [subTab, setSubTab] = useState<'FINANCES' | 'STADIUM'>('FINANCES');
+  const [expandedWeekKey, setExpandedWeekKey] = useState<string | null>(null);
   const club = state.clubs[state.userClubId];
   const s = club.stadium;
   const totalCap = s.standingCapacity + s.seatedCapacity + s.vipCapacity;
@@ -41,14 +43,51 @@ export const FinancesStadiumView: React.FC<FinancesStadiumViewProps> = ({
         (s.vipCapacity / totalCap) * s.ticketPriceVip)
   );
 
+  // Totals for current season
+  const currentSeasonEntries = state.financeHistory.filter((f) => f.season === state.season);
+  const seasonTotals = currentSeasonEntries.reduce(
+    (acc, f) => {
+      const tickets = f.ticketIncome || 0;
+      const sponsor = f.sponsorIncome || 0;
+      const tv = f.tvIncome || 0;
+      const prize = f.prizeIncome || 0;
+      const transferIn = f.transferNet > 0 ? f.transferNet : 0;
+      const transferOut = f.transferNet < 0 ? Math.abs(f.transferNet) : 0;
+
+      const wages = f.wagesExpense || 0;
+      const stadium = (f.stadiumUpkeep || 0) + (f.stadiumUpgradeExpense || 0);
+      const interest = f.interestExpense || 0;
+      const youth = f.youthExpense || 0;
+      const camp = f.campExpense || 0;
+      const credit = f.creditNet || 0;
+      const event = f.eventNet || 0;
+
+      const income = tickets + sponsor + tv + prize + transferIn + (event > 0 ? event : 0);
+      const expense = wages + stadium + interest + youth + camp + transferOut + (event < 0 ? Math.abs(event) : 0);
+
+      return {
+        income: acc.income + income,
+        expense: acc.expense + expense,
+        net: acc.net + f.netResult,
+        wages: acc.wages + wages,
+        transfers: acc.transfers + f.transferNet,
+        credit: acc.credit + credit,
+      };
+    },
+    { income: 0, expense: 0, net: 0, wages: 0, transfers: 0, credit: 0 }
+  );
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-white">Finanzen, Sponsoring & Stadion</h1>
           <p className="text-xs text-slate-400 mt-0.5 tabular-nums">
-            Kontostand: <span className="text-white font-semibold font-mono">{formatEuro(club.balance)}</span> ·
-            Schulden: <span className="text-amber-400 font-mono">{formatEuro(club.loanDebt)}</span>
+            Kontostand:{' '}
+            <span className={`font-semibold font-mono ${club.balance < 0 ? 'text-red-400' : 'text-emerald-400'}`}>
+              {formatEuro(club.balance)}
+            </span>{' '}
+            · Verbindlichkeiten: <span className="text-amber-400 font-mono">{formatEuro(club.loanDebt)}</span>
           </p>
         </div>
 
@@ -60,7 +99,7 @@ export const FinancesStadiumView: React.FC<FinancesStadiumViewProps> = ({
               subTab === 'FINANCES' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
             }`}
           >
-            Kasse, Kredit & Sponsoren
+            Kasse, GuV & Sponsoren
           </button>
           <button
             type="button"
@@ -76,73 +115,183 @@ export const FinancesStadiumView: React.FC<FinancesStadiumViewProps> = ({
 
       {subTab === 'FINANCES' ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left: Weekly Finance Ledger */}
-          <div className="lg:col-span-7 bg-[#131B24] border border-white/10 rounded-xl p-5">
-            <h2 className="text-base font-semibold text-white pb-3 border-b border-white/10">
-              Wöchentliche Gewinn- & Verlustrechnung
-            </h2>
-            {state.financeHistory.length === 0 ? (
-              <div className="py-8 text-center text-xs text-slate-400">
-                Nach der ersten abgeschlossenen Woche erscheinen hier alle Einnahmen und Ausgaben.
+          {/* Left: Weekly Finance Ledger & GuV */}
+          <div className="lg:col-span-7 space-y-4">
+            {/* Quick GuV KPI bar */}
+            <div className="grid grid-cols-3 gap-3">
+              <div className="bg-[#131B24] border border-white/10 rounded-xl p-3.5">
+                <div className="text-[11px] text-slate-400">Saison-Einnahmen</div>
+                <div className="text-base font-bold font-mono text-emerald-400 mt-1">
+                  +{formatCompactEuro(seasonTotals.income)}
+                </div>
               </div>
-            ) : (
-              <div className="overflow-x-auto mt-2">
-                <table className="w-full text-xs text-left">
-                  <thead>
-                    <tr className="text-slate-400 border-b border-white/8">
-                      <th className="py-2 font-medium">Woche</th>
-                      <th className="py-2 text-right font-medium">Tickets</th>
-                      <th className="py-2 text-right font-medium">Sponsor</th>
-                      <th className="py-2 text-right font-medium">Prämien</th>
-                      <th className="py-2 text-right font-medium">Gehälter</th>
-                      <th className="py-2 text-right font-medium">Stadion/Zins</th>
-                      <th className="py-2 text-right font-medium">Saldo</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-white/6">
-                    {state.financeHistory.slice(0, 14).map((f, i) => (
-                      <tr key={`${f.season}_${f.week}_${i}`}>
-                        <td className="py-2 font-mono tabular-nums text-slate-300">
-                          S{f.season}·W{f.week}
-                        </td>
-                        <td className="py-2 text-right font-mono tabular-nums text-emerald-400">
-                          {formatCompactEuro(f.ticketIncome)}
-                        </td>
-                        <td className="py-2 text-right font-mono tabular-nums text-emerald-400">
-                          {formatCompactEuro(f.sponsorIncome)}
-                        </td>
-                        <td className="py-2 text-right font-mono tabular-nums text-emerald-300">
-                          {formatCompactEuro(f.prizeIncome)}
-                        </td>
-                        <td className="py-2 text-right font-mono tabular-nums text-red-400">
-                          -{formatCompactEuro(f.wagesExpense)}
-                        </td>
-                        <td className="py-2 text-right font-mono tabular-nums text-red-400">
-                          -{formatCompactEuro(f.stadiumUpkeep + f.interestExpense)}
-                        </td>
-                        <td
-                          className={`py-2 text-right font-mono tabular-nums font-semibold ${
-                            f.netResult >= 0 ? 'text-emerald-400' : 'text-red-400'
-                          }`}
-                        >
-                          {f.netResult >= 0 ? '+' : ''}
-                          {formatCompactEuro(f.netResult)}
-                        </td>
+              <div className="bg-[#131B24] border border-white/10 rounded-xl p-3.5">
+                <div className="text-[11px] text-slate-400">Saison-Ausgaben</div>
+                <div className="text-base font-bold font-mono text-red-400 mt-1">
+                  -{formatCompactEuro(seasonTotals.expense)}
+                </div>
+              </div>
+              <div className="bg-[#131B24] border border-white/10 rounded-xl p-3.5">
+                <div className="text-[11px] text-slate-400">Saison-Saldo (GuV)</div>
+                <div
+                  className={`text-base font-bold font-mono mt-1 ${
+                    seasonTotals.net >= 0 ? 'text-emerald-400' : 'text-red-400'
+                  }`}
+                >
+                  {seasonTotals.net >= 0 ? '+' : ''}
+                  {formatCompactEuro(seasonTotals.net)}
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-[#131B24] border border-white/10 rounded-xl p-5">
+              <div className="flex items-center justify-between pb-3 border-b border-white/10">
+                <h2 className="text-base font-semibold text-white">Wöchentliche Gewinn- & Verlustrechnung</h2>
+                <span className="text-[11px] text-slate-400">Klick auf Zeile öffnet Einzelposten</span>
+              </div>
+
+              {state.financeHistory.length === 0 ? (
+                <div className="py-8 text-center text-xs text-slate-400">
+                  Nach der ersten Woche erscheinen hier alle gebuchten Einnahmen und Ausgaben.
+                </div>
+              ) : (
+                <div className="overflow-x-auto mt-2">
+                  <table className="w-full text-xs text-left">
+                    <thead>
+                      <tr className="text-slate-400 border-b border-white/8">
+                        <th className="py-2 pr-2 font-medium">Woche</th>
+                        <th className="py-2 text-right font-medium">Betrieb</th>
+                        <th className="py-2 text-right font-medium">Gehälter</th>
+                        <th className="py-2 text-right font-medium">Transfer</th>
+                        <th className="py-2 text-right font-medium">Infrastr.</th>
+                        <th className="py-2 text-right font-medium">Finanz</th>
+                        <th className="py-2 text-right font-medium">Saldo</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                    </thead>
+                    <tbody className="divide-y divide-white/6">
+                      {state.financeHistory.slice(0, 16).map((f, i) => {
+                        const rowKey = `${f.season}_${f.week}_${i}`;
+                        const isExpanded = expandedWeekKey === rowKey;
+                        const operatingIn = (f.ticketIncome || 0) + (f.sponsorIncome || 0) + (f.tvIncome || 0) + (f.prizeIncome || 0);
+                        const infrastructureOut = (f.stadiumUpkeep || 0) + (f.stadiumUpgradeExpense || 0);
+                        const financeNet = (f.creditNet || 0) - (f.interestExpense || 0);
+
+                        return (
+                          <React.Fragment key={rowKey}>
+                            <tr
+                              onClick={() => setExpandedWeekKey(isExpanded ? null : rowKey)}
+                              className="cursor-pointer hover:bg-white/[0.04] transition-colors"
+                            >
+                              <td className="py-2.5 pr-2 font-mono tabular-nums text-slate-300 flex items-center gap-1">
+                                {isExpanded ? (
+                                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                ) : (
+                                  <ChevronRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                                )}
+                                <span>
+                                  S{f.season}·W{f.week}
+                                </span>
+                              </td>
+                              <td className="py-2.5 text-right font-mono tabular-nums text-emerald-400">
+                                +{formatCompactEuro(operatingIn)}
+                              </td>
+                              <td className="py-2.5 text-right font-mono tabular-nums text-red-400">
+                                -{formatCompactEuro(f.wagesExpense)}
+                              </td>
+                              <td
+                                className={`py-2.5 text-right font-mono tabular-nums ${
+                                  f.transferNet > 0
+                                    ? 'text-emerald-400'
+                                    : f.transferNet < 0
+                                    ? 'text-red-400'
+                                    : 'text-slate-400'
+                                }`}
+                              >
+                                {f.transferNet > 0 ? '+' : ''}
+                                {f.transferNet !== 0 ? formatCompactEuro(f.transferNet) : '0 €'}
+                              </td>
+                              <td className="py-2.5 text-right font-mono tabular-nums text-red-400">
+                                -{formatCompactEuro(infrastructureOut)}
+                              </td>
+                              <td
+                                className={`py-2.5 text-right font-mono tabular-nums ${
+                                  financeNet > 0
+                                    ? 'text-emerald-400'
+                                    : financeNet < 0
+                                    ? 'text-amber-400'
+                                    : 'text-slate-400'
+                                }`}
+                              >
+                                {financeNet > 0 ? '+' : ''}
+                                {financeNet !== 0 ? formatCompactEuro(financeNet) : '0 €'}
+                              </td>
+                              <td
+                                className={`py-2.5 text-right font-mono tabular-nums font-semibold ${
+                                  f.netResult >= 0 ? 'text-emerald-400' : 'text-red-400'
+                                }`}
+                              >
+                                {f.netResult >= 0 ? '+' : ''}
+                                {formatCompactEuro(f.netResult)}
+                              </td>
+                            </tr>
+                            {isExpanded && f.items && f.items.length > 0 && (
+                              <tr className="bg-[#0B1117]/80">
+                                <td colSpan={7} className="p-3">
+                                  <div className="text-[11px] font-semibold text-slate-400 mb-2">
+                                    Gebuchte Einzelbelege für Saison {f.season}, Woche {f.week}:
+                                  </div>
+                                  <div className="space-y-1">
+                                    {f.items.map((it) => (
+                                      <div
+                                        key={it.id}
+                                        className="flex items-center justify-between text-xs py-1 px-2 rounded bg-white/[0.03]"
+                                      >
+                                        <div className="flex items-center gap-2">
+                                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-slate-300 font-mono">
+                                            {it.category}
+                                          </span>
+                                          <span className="text-slate-200">{it.label}</span>
+                                        </div>
+                                        <span
+                                          className={`font-mono font-semibold tabular-nums ${
+                                            it.amount >= 0 ? 'text-emerald-400' : 'text-red-400'
+                                          }`}
+                                        >
+                                          {it.amount >= 0 ? '+' : ''}
+                                          {formatCompactEuro(it.amount)}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+                          </React.Fragment>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Right: Bank Credit & Sponsors */}
           <div className="lg:col-span-5 space-y-5">
+            {/* Bank Loan Panel */}
             <div className="bg-[#131B24] border border-white/10 rounded-xl p-5 space-y-4">
-              <h2 className="text-base font-semibold text-white">Hausbank & Kreditrahmen</h2>
-              <p className="text-xs text-slate-400">
-                Maximaler Kreditrahmen: 10,0 Mio. € (8% Jahreszins). Rechtzeitig tilgen schützt Ihr Vorstandsvertrauen.
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-semibold text-white">Hausbank & Kreditrahmen</h2>
+                <span className="text-xs font-mono text-amber-400">8% p.a.</span>
+              </div>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                Maximaler Kreditrahmen: 10,0 Mio. € (8% Jahreszins, verteilt auf 42 Wochen). Rechtzeitige Tilgung
+                schützt vor Vertrauensverlust des Vorstands.
               </p>
+              <div className="p-3 rounded-lg bg-[#0B1117] border border-white/8 text-xs flex justify-between items-center">
+                <span className="text-slate-400">Aktuelle Schulden:</span>
+                <span className="font-mono font-bold text-amber-400 text-sm">{formatEuro(club.loanDebt)}</span>
+              </div>
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
@@ -150,7 +299,7 @@ export const FinancesStadiumView: React.FC<FinancesStadiumViewProps> = ({
                   onClick={() => onLoanAction(1000000)}
                   className="py-2 px-3 rounded-lg bg-[#0B1117] border border-white/12 hover:border-emerald-500 disabled:opacity-40 text-xs font-semibold text-white transition-colors"
                 >
-                  +1,0 Mio. € Kredit aufnehmen
+                  +1,0 Mio. € Kredit
                 </button>
                 <button
                   type="button"
@@ -158,53 +307,138 @@ export const FinancesStadiumView: React.FC<FinancesStadiumViewProps> = ({
                   onClick={() => onLoanAction(-Math.min(1000000, club.loanDebt))}
                   className="py-2 px-3 rounded-lg bg-[#0B1117] border border-white/12 hover:border-emerald-500 disabled:opacity-40 text-xs font-semibold text-white transition-colors"
                 >
-                  1,0 Mio. € Kredit tilgen
+                  1,0 Mio. € tilgen
                 </button>
               </div>
             </div>
 
+            {/* Main Sponsor Panel */}
             <div className="bg-[#131B24] border border-white/10 rounded-xl p-5 space-y-4">
               <div>
-                <h2 className="text-base font-semibold text-white">Aktueller Hauptsponsor</h2>
+                <div className="flex items-center justify-between">
+                  <h2 className="text-base font-semibold text-white">Aktueller Hauptsponsor</h2>
+                  <span className="text-[11px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/30">
+                    Aktiv
+                  </span>
+                </div>
                 <div className="text-sm font-semibold text-emerald-400 mt-1">{club.sponsor.name}</div>
-                <div className="text-xs text-slate-400">„{club.sponsor.tagline}“</div>
+                <div className="text-xs text-slate-400">„{club.sponsor.tagline}“ ({club.sponsor.industry})</div>
               </div>
-              <div className="grid grid-cols-3 gap-2 text-xs pt-2 border-t border-white/8 tabular-nums">
+
+              <div className="grid grid-cols-4 gap-2 text-xs pt-2 border-t border-white/8 tabular-nums">
                 <div>
-                  <div className="text-slate-400">Pro Woche</div>
-                  <div className="font-mono font-semibold text-white">{formatCompactEuro(club.sponsor.weeklyIncome)}</div>
+                  <div className="text-slate-400 text-[11px]">Pro Woche</div>
+                  <div className="font-mono font-semibold text-white mt-0.5">
+                    {formatCompactEuro(club.sponsor.weeklyIncome)}
+                  </div>
                 </div>
                 <div>
-                  <div className="text-slate-400">Siegprämie</div>
-                  <div className="font-mono font-semibold text-white">{formatCompactEuro(club.sponsor.winBonus)}</div>
+                  <div className="text-slate-400 text-[11px]">Siegprämie</div>
+                  <div className="font-mono font-semibold text-white mt-0.5">
+                    {formatCompactEuro(club.sponsor.winBonus)}
+                  </div>
                 </div>
                 <div>
-                  <div className="text-slate-400">Restlaufzeit</div>
-                  <div className="font-mono font-semibold text-white">{club.sponsor.weeksRemaining} Wo.</div>
+                  <div className="text-slate-400 text-[11px]">Titelprämie</div>
+                  <div className="font-mono font-semibold text-white mt-0.5">
+                    {formatCompactEuro(club.sponsor.titleBonus)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-slate-400 text-[11px]">Laufzeit</div>
+                  <div className="font-mono font-semibold text-white mt-0.5">
+                    {club.sponsor.weeksRemaining} Wo.
+                  </div>
                 </div>
               </div>
 
-              {club.sponsor.weeksRemaining <= 6 && state.sponsorOffers.length > 0 && (
-                <div className="pt-3 border-t border-white/10 space-y-2">
-                  <div className="text-xs font-semibold text-amber-300">Neue Sponsorenangebote liegen vor:</div>
-                  {state.sponsorOffers.map((sp) => (
-                    <button
-                      key={sp.id}
-                      type="button"
-                      onClick={() => onSelectSponsor(sp)}
-                      className="w-full p-2.5 rounded-lg bg-[#0B1117] border border-white/10 hover:border-emerald-500 text-left flex items-center justify-between text-xs"
-                    >
-                      <div>
-                        <div className="font-semibold text-white">{sp.name}</div>
-                        <div className="text-slate-400">{sp.industry}</div>
-                      </div>
-                      <div className="text-right font-mono tabular-nums text-emerald-400 font-semibold">
-                        {formatCompactEuro(sp.weeklyIncome)}/W
-                      </div>
-                    </button>
-                  ))}
+              {/* Sponsor Offers List (Always available to compare & sign) */}
+              <div className="pt-3 border-t border-white/10 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                    <span>Verfügbare Sponsorenangebote</span>
+                  </div>
+                  <span className="text-[11px] text-slate-400 tabular-nums">
+                    {state.sponsorOffers.length} Angebot(e)
+                  </span>
                 </div>
-              )}
+
+                {state.sponsorOffers.length === 0 ? (
+                  <div className="p-3 rounded-lg bg-[#0B1117] text-slate-400 text-xs">
+                    Aktuell liegen keine alternativen Angebote vor. Neue Angebote treffen regelmäßig zu Saisonbeginn, zur Winterpause und nach Meilensteinen ein.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {state.sponsorOffers.map((sp) => {
+                      const diffWeekly = sp.weeklyIncome - club.sponsor.weeklyIncome;
+                      const diffWin = sp.winBonus - club.sponsor.winBonus;
+
+                      return (
+                        <div
+                          key={sp.id}
+                          className="p-3.5 rounded-lg bg-[#0B1117] border border-white/10 hover:border-white/25 transition-all space-y-2.5"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div>
+                              <div className="font-semibold text-white text-xs">{sp.name}</div>
+                              <div className="text-[11px] text-slate-400">
+                                {sp.industry} · „{sp.tagline}“
+                              </div>
+                            </div>
+                            <span className="text-[11px] font-mono text-slate-400 bg-white/5 px-2 py-0.5 rounded">
+                              42 Wochen
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-2 text-[11px] pt-1 border-t border-white/8 tabular-nums">
+                            <div>
+                              <div className="text-slate-400">Woche</div>
+                              <div className="font-mono font-semibold text-emerald-400">
+                                {formatCompactEuro(sp.weeklyIncome)}
+                              </div>
+                              <div
+                                className={`text-[10px] ${
+                                  diffWeekly >= 0 ? 'text-emerald-500' : 'text-slate-400'
+                                }`}
+                              >
+                                {diffWeekly > 0 ? `+${formatCompactEuro(diffWeekly)}` : diffWeekly === 0 ? '±0' : formatCompactEuro(diffWeekly)}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-slate-400">Siegprämie</div>
+                              <div className="font-mono font-semibold text-emerald-400">
+                                {formatCompactEuro(sp.winBonus)}
+                              </div>
+                              <div
+                                className={`text-[10px] ${
+                                  diffWin >= 0 ? 'text-emerald-500' : 'text-slate-400'
+                                }`}
+                              >
+                                {diffWin > 0 ? `+${formatCompactEuro(diffWin)}` : diffWin === 0 ? '±0' : formatCompactEuro(diffWin)}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-slate-400">Titelbonus</div>
+                              <div className="font-mono font-semibold text-emerald-400">
+                                {formatCompactEuro(sp.titleBonus)}
+                              </div>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => onSelectSponsor(sp)}
+                            className="w-full py-1.5 px-3 rounded-md bg-emerald-600/90 hover:bg-emerald-600 text-xs font-semibold text-white transition-colors"
+                          >
+                            Angebot annehmen & Vertrag unterzeichnen
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>

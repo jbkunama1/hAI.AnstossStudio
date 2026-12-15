@@ -41,6 +41,8 @@ export function createRNG(seed: number = 12345): RNG {
   return { rand, randInt, pick, shuffle };
 }
 
+export const createMulberry32 = createRNG;
+
 export const defaultRNG: RNG = {
   rand: () => Math.random(),
   randInt: (min, max) => Math.floor(Math.random() * (max - min + 1)) + min,

@@ -1,4 +1,5 @@
-import { GameState } from '../types/game';
+import { GameState, PressingLevel } from '../types/game';
+import { normalizePressing } from './tactics';
 
 const STORAGE_PREFIX = 'anstoss_studio_slot_v1_';
 export const AUTO_SAVE_SLOT_ID = 'auto';
@@ -38,6 +39,41 @@ export function saveGameToSlot(state: GameState, slotId: string): { ok: boolean;
   }
 }
 
+export function migrateGameState(state: GameState): GameState {
+  const clubs = { ...state.clubs };
+  Object.keys(clubs).forEach((id) => {
+    const c = clubs[id];
+    const rawPressing = c.tactics?.pressing as PressingLevel | boolean | undefined;
+    clubs[id] = {
+      ...c,
+      consecutiveDebtWeeks: c.consecutiveDebtWeeks ?? 0,
+      consecutiveInsolvencyWeeks: c.consecutiveInsolvencyWeeks ?? 0,
+      transferBan: Boolean(c.transferBan),
+      tactics: c.tactics
+        ? {
+            ...c.tactics,
+            pressing: normalizePressing(rawPressing),
+          }
+        : c.tactics,
+    };
+  });
+
+  const financeHistory = (state.financeHistory ?? []).map((f) => ({
+    ...f,
+    transferNet: f.transferNet ?? 0,
+    items: f.items ?? [],
+  }));
+
+  const sponsorOffers = Array.isArray(state.sponsorOffers) ? state.sponsorOffers : [];
+
+  return {
+    ...state,
+    clubs,
+    financeHistory,
+    sponsorOffers,
+  };
+}
+
 export function loadGameFromSlot(slotId: string): GameState | null {
   try {
     const raw = localStorage.getItem(`${STORAGE_PREFIX}${slotId}`);
@@ -46,7 +82,7 @@ export function loadGameFromSlot(slotId: string): GameState | null {
     if (!parsed || !parsed.clubs || !parsed.players || !parsed.userClubId) {
       return null;
     }
-    return parsed;
+    return migrateGameState(parsed);
   } catch {
     return null;
   }
@@ -112,7 +148,7 @@ export function parseImportedGameJson(raw: string): GameState | null {
     ) {
       return null;
     }
-    return parsed;
+    return migrateGameState(parsed);
   } catch {
     return null;
   }

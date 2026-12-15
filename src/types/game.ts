@@ -18,6 +18,8 @@ export type Mentality = 'ABWEHRRIEGEL' | 'KONTER' | 'NORMAL' | 'OFFENSIV' | 'BRE
 
 export type EffortLevel = 'SCHONEN' | 'NORMAL' | 'VOLLGAS' | 'BRUTAL';
 
+export type PressingLevel = 'NIEDRIG' | 'MITTEL' | 'HOCH';
+
 export type SpecialAbility =
   | 'Elfmetertöter'
   | 'Freistoßspezialist'
@@ -105,7 +107,7 @@ export interface Tactics {
   mentality: Mentality;
   effort: EffortLevel;
   offsideTrap: boolean;
-  pressing: boolean;
+  pressing: PressingLevel;
   captainId: string | null;
   penaltyTakerId: string | null;
   freeKickTakerId: string | null;
@@ -131,6 +133,7 @@ export interface Club {
   isAmateur?: boolean;
   consecutiveDebtWeeks?: number;
   transferBan?: boolean;
+  consecutiveInsolvencyWeeks?: number;
 }
 
 export type CompetitionType = 'LIGA1' | 'LIGA2' | 'POKAL' | 'RELEGATION';
@@ -212,9 +215,25 @@ export interface NewsItem {
   important?: boolean;
 }
 
+export type FinanceCategory =
+  | 'TICKETS'
+  | 'SPONSOR'
+  | 'PRIZE'
+  | 'TV'
+  | 'TRANSFERS'
+  | 'WAGES'
+  | 'STADIUM_UPKEEP'
+  | 'STADIUM_UPGRADE'
+  | 'INTEREST'
+  | 'CREDIT'
+  | 'YOUTH'
+  | 'CAMP'
+  | 'EVENT'
+  | 'OTHER';
+
 export interface FinanceItem {
   id: string;
-  category: string;
+  category: FinanceCategory | string;
   amount: number;
   label: string;
 }
@@ -225,10 +244,16 @@ export interface FinanceEntry {
   ticketIncome: number;
   sponsorIncome: number;
   prizeIncome: number;
+  tvIncome?: number;
   wagesExpense: number;
   stadiumUpkeep: number;
+  stadiumUpgradeExpense?: number;
   transferNet: number;
   interestExpense: number;
+  creditNet?: number;
+  youthExpense?: number;
+  campExpense?: number;
+  eventNet?: number;
   items?: FinanceItem[];
   netResult: number;
 }

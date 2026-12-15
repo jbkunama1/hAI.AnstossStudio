@@ -5,7 +5,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { Trophy, Award, XCircle, ArrowRight } from 'lucide-react';
-import { getPlayerFullName } from '../data/database';
+import { formatCompactEuro, getPlayerFullName } from '../data/database';
 import { computeLeagueTable } from '../engine/seasonEngine';
 import { GameState } from '../types/game';
 
@@ -118,8 +118,9 @@ export const SeasonEndModal: React.FC<SeasonEndModalProps> = ({
         ) : isMidSeasonDismissal || state.manager.fired ? (
           <div className="space-y-4">
             <p className="text-sm text-slate-300 leading-relaxed">
-              Aufgrund der anhaltenden sportlichen Talfahrt hat der Vorstand das Vertrauen entzogen. Doch Ihr Name
-              hat in der 2. Liga noch Klang – folgende Vereine bieten Ihnen einen Neuanfang an:
+              {(userClub.consecutiveInsolvencyWeeks ?? 0) >= 6
+                ? 'Aufgrund der dramatischen Überschuldung (über 5 Mio. € Minus über 6 Wochen) hat der Aufsichtsrat die Reißleine gezogen und Sie freigestellt. Doch Ihr Name hat in der 2. Liga noch Klang – folgende Vereine bieten Ihnen einen Neuanfang an:'
+                : 'Aufgrund der anhaltenden sportlichen Talfahrt hat der Vorstand das Vertrauen entzogen. Doch Ihr Name hat in der 2. Liga noch Klang – folgende Vereine bieten Ihnen einen Neuanfang an:'}
             </p>
             <div className="space-y-2">
               {jobOffers.map((c) => (
@@ -181,6 +182,33 @@ export const SeasonEndModal: React.FC<SeasonEndModalProps> = ({
               <div className="text-white font-medium">17. {tableL1[16]?.clubName}</div>
               <div className="text-white font-medium">18. {tableL1[17]?.clubName}</div>
             </div>
+
+            {((tableL1[0]?.clubId === userClub.id) || (state.pokalWinnerId === userClub.id)) && userClub.sponsor.titleBonus > 0 && (
+              <div className="p-4 rounded-lg bg-emerald-500/15 border border-emerald-500/40 sm:col-span-2 flex items-center justify-between text-xs">
+                <div className="flex items-center gap-2">
+                  <Trophy className="w-5 h-5 text-emerald-400 shrink-0" />
+                  <div>
+                    <div className="font-semibold text-white">
+                      Sponsoren-Titelprämie ausgezahlt:{' '}
+                      {tableL1[0]?.clubId === userClub.id && state.pokalWinnerId === userClub.id
+                        ? 'Double (Meisterschaft & Pokalsieg)'
+                        : tableL1[0]?.clubId === userClub.id
+                        ? 'Deutscher Meister'
+                        : 'Vereinspokalsieger'}
+                    </div>
+                    <div className="text-slate-300 text-[11px] mt-0.5">
+                      {userClub.sponsor.name} überweist die vertraglich vereinbarte Erfolgsprämie auf das Vereinskonto.
+                    </div>
+                  </div>
+                </div>
+                <div className="font-mono font-bold text-emerald-300 text-sm pl-3 shrink-0">
+                  +{formatCompactEuro(
+                    (tableL1[0]?.clubId === userClub.id ? userClub.sponsor.titleBonus : 0) +
+                    (state.pokalWinnerId === userClub.id ? userClub.sponsor.titleBonus : 0)
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         )}
 

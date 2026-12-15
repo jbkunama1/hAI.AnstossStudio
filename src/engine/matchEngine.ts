@@ -1,3 +1,10 @@
+import {
+  ABILITY_CONFIG,
+  CAPTAIN_CONFIG,
+  OFFSIDE_TRAP_CONFIG,
+  PRESSING_CONFIG,
+  SET_PIECE_CONFIG,
+} from '../data/balanceConfig';
 import { getPlayerName } from '../data/database';
 import {
   Club,
@@ -10,8 +17,10 @@ import {
   Player,
   Tactics,
 } from '../types/game';
-import { calculateTeamRatings, isPlayerAvailable } from './tactics';
+import { RNG, getRNG } from './rng';
+import { calculateTeamRatings, isPlayerAvailable, normalizePressing } from './tactics';
 import { advancePokalNextRound, getPokalRoundLabel, prepareRelegationFixtures } from './seasonEngine';
+import { postFinance } from './weeklyEngine';
 
 let eventSeq = 0;
 export function makeMatchEvent(
@@ -23,7 +32,7 @@ export function makeMatchEvent(
 ): MatchEventLog {
   eventSeq += 1;
   return {
-    id: `ev_${minute}_${eventSeq}_${Math.random().toString(36).slice(2, 6)}`,
+    id: `ev_${minute}_${eventSeq}_${getRNG().rand().toString(36).slice(2, 6)}`,
     minute,
     type,
     teamSide,
@@ -125,11 +134,16 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
-function pick<T>(arr: T[]): T {
-  return arr[Math.floor(Math.random() * arr.length)];
+function pick<T>(arr: T[], rng: RNG = getRNG()): T {
+  return rng.pick(arr);
 }
 
-export function calculateMatchAttendance(homeClub: Club, awayClub: Club, isKnockout: boolean): number {
+export function calculateMatchAttendance(
+  homeClub: Club,
+  awayClub: Club,
+  isKnockout: boolean,
+  rng: RNG = getRNG()
+): number {
   const s = homeClub.stadium;
   const totalCap = s.standingCapacity + s.seatedCapacity + s.vipCapacity;
 
@@ -141,7 +155,7 @@ export function calculateMatchAttendance(homeClub: Club, awayClub: Club, isKnock
 
   const oppBonus = awayClub.reputation / 100;
   const baseFill = (homeClub.reputation / 100) * 0.52 + oppBonus * 0.34 + (isKnockout ? 0.15 : 0);
-  const fillRate = clamp(baseFill * pricePenalty * (0.9 + Math.random() * 0.14), 0.25, 0.99);
+  const fillRate = clamp(baseFill * pricePenalty * (0.9 + rng.rand() * 0.14), 0.25, 0.99);
 
   return Math.round(totalCap * fillRate);
 }
@@ -168,7 +182,7 @@ export function getClubOutfieldPlayers(club: Club, players: Record<string, Playe
   const ids = lineupOverride ?? club.tactics.lineupIds;
   const list = ids
     .map((id) => (id ? players[id] : undefined))
-    .filter((p): p is Player => Boolean(p) && p.position !== 'TW');
+    .filter((p): p is Player => p !== undefined && p.position !== 'TW');
   if (list.length > 0) return list;
   return Object.values(players)
     .filter((p) => p.clubId === club.id && p.position !== 'TW' && isPlayerAvailable(p))
@@ -250,7 +264,9 @@ export function resolveKnockoutDraw(
   for (let r = 1; r <= 5; r++) {
     const hShooter = homeShooters[(r - 1) % Math.max(1, homeShooters.length)];
     const hProb = clamp(
-      0.76 + ((hShooter?.strength ?? 6) - (awayGK?.strength ?? 6)) * 0.035 + (awayGK?.specialAbility === 'Elfmetertöter' ? -0.15 : 0),
+      SET_PIECE_CONFIG.PENALTY_BASE_PROB +
+        ((hShooter?.strength ?? 6) - (awayGK?.strength ?? 6)) * 0.035 +
+        (awayGK?.specialAbility === 'Elfmetertöter' ? -ABILITY_CONFIG.ELFMETERTOETER_SAVE_PENALTY : 0),
       0.35,
       0.95
     );
@@ -264,7 +280,9 @@ export function resolveKnockoutDraw(
 
     const aShooter = awayShooters[(r - 1) % Math.max(1, awayShooters.length)];
     const aProb = clamp(
-      0.76 + ((aShooter?.strength ?? 6) - (homeGK?.strength ?? 6)) * 0.035 + (homeGK?.specialAbility === 'Elfmetertöter' ? -0.15 : 0),
+      SET_PIECE_CONFIG.PENALTY_BASE_PROB +
+        ((aShooter?.strength ?? 6) - (homeGK?.strength ?? 6)) * 0.035 +
+        (homeGK?.specialAbility === 'Elfmetertöter' ? -ABILITY_CONFIG.ELFMETERTOETER_SAVE_PENALTY : 0),
       0.35,
       0.95
     );
@@ -283,12 +301,16 @@ export function resolveKnockoutDraw(
       const hShooter = homeShooters[(sdRound - 1) % Math.max(1, homeShooters.length)];
       const aShooter = awayShooters[(sdRound - 1) % Math.max(1, awayShooters.length)];
       const hProb = clamp(
-        0.76 + ((hShooter?.strength ?? 6) - (awayGK?.strength ?? 6)) * 0.035 + (awayGK?.specialAbility === 'Elfmetertöter' ? -0.15 : 0),
+        SET_PIECE_CONFIG.PENALTY_BASE_PROB +
+          ((hShooter?.strength ?? 6) - (awayGK?.strength ?? 6)) * 0.035 +
+          (awayGK?.specialAbility === 'Elfmetertöter' ? -ABILITY_CONFIG.ELFMETERTOETER_SAVE_PENALTY : 0),
         0.35,
         0.95
       );
       const aProb = clamp(
-        0.76 + ((aShooter?.strength ?? 6) - (homeGK?.strength ?? 6)) * 0.035 + (homeGK?.specialAbility === 'Elfmetertöter' ? -0.15 : 0),
+        SET_PIECE_CONFIG.PENALTY_BASE_PROB +
+          ((aShooter?.strength ?? 6) - (homeGK?.strength ?? 6)) * 0.035 +
+          (homeGK?.specialAbility === 'Elfmetertöter' ? -ABILITY_CONFIG.ELFMETERTOETER_SAVE_PENALTY : 0),
         0.35,
         0.95
       );
@@ -317,7 +339,8 @@ function simulateQuickMatch(
   fixture: MatchFixture,
   clubs: Record<string, Club>,
   players: Record<string, Player>,
-  isKnockout: boolean
+  isKnockout: boolean,
+  rng: RNG = getRNG()
 ): {
   homeGoals: number;
   awayGoals: number;
@@ -335,8 +358,21 @@ function simulateQuickMatch(
   const homeAdv = 4.5;
   const diff = hRatings.totalStrength + homeAdv - aRatings.totalStrength;
 
-  const hExpected = clamp(1.42 + diff * 0.055, 0.35, 3.8);
-  const aExpected = clamp(1.15 - diff * 0.05, 0.25, 3.4);
+  const hPress = normalizePressing(home.tactics.pressing);
+  const aPress = normalizePressing(away.tactics.pressing);
+  const hOffsideMult = away.tactics.offsideTrap ? 1 - OFFSIDE_TRAP_CONFIG.OPPONENT_CHANCE_REDUCTION * 0.55 : 1;
+  const aOffsideMult = home.tactics.offsideTrap ? 1 - OFFSIDE_TRAP_CONFIG.OPPONENT_CHANCE_REDUCTION * 0.55 : 1;
+
+  const hExpected = clamp(
+    (1.42 + diff * 0.055) * PRESSING_CONFIG.OPPONENT_CHANCE_MULTIPLIER[aPress] * hOffsideMult,
+    0.35,
+    3.8
+  );
+  const aExpected = clamp(
+    (1.15 - diff * 0.05) * PRESSING_CONFIG.OPPONENT_CHANCE_MULTIPLIER[hPress] * aOffsideMult,
+    0.25,
+    3.4
+  );
 
   const sampleGoals = (lambda: number) => {
     let g = 0;
@@ -344,7 +380,7 @@ function simulateQuickMatch(
     let p = 1;
     do {
       g++;
-      p *= Math.random();
+      p *= rng.rand();
     } while (p > L && g < 8);
     return g - 1;
   };
@@ -355,7 +391,7 @@ function simulateQuickMatch(
   let penaltyScore: string | undefined;
 
   if (isKnockout && hg === ag) {
-    const res = resolveKnockoutDraw(home, away, players, hg, ag);
+    const res = resolveKnockoutDraw(home, away, players, hg, ag, rng);
     hg = res.homeGoals;
     ag = res.awayGoals;
     decidedByPenalties = res.decidedByPenalties;
@@ -365,7 +401,7 @@ function simulateQuickMatch(
   return {
     homeGoals: hg,
     awayGoals: ag,
-    attendance: calculateMatchAttendance(home, away, isKnockout),
+    attendance: calculateMatchAttendance(home, away, isKnockout, rng),
     decidedByPenalties,
     penaltyScore,
   };
@@ -522,7 +558,71 @@ export function initLiveMatchday(state: GameState): LiveMatchSession {
   };
 }
 
-function pickWeightedScorer(teamPlayers: Player[]): { scorer?: Player; assister?: Player } {
+export function resolveSetPieceTaker(
+  club: Club,
+  teamPlayers: Player[],
+  role: 'PENALTY' | 'FREE_KICK' | 'CORNER'
+): Player | undefined {
+  const outfield = teamPlayers.filter((p) => p.position !== 'TW');
+  if (outfield.length === 0) return teamPlayers[0];
+
+  const assignedId =
+    role === 'PENALTY'
+      ? club.tactics.penaltyTakerId
+      : role === 'FREE_KICK'
+      ? club.tactics.freeKickTakerId
+      : club.tactics.cornerTakerId;
+
+  if (assignedId) {
+    const found = outfield.find((p) => p.id === assignedId);
+    if (found) return found;
+  }
+
+  // Fallback respects specialists even on manual lineups
+  if (role === 'PENALTY') {
+    return (
+      outfield.find((p) => p.specialAbility === 'Knipser' || p.specialAbility === 'Freistoßspezialist') ??
+      [...outfield].sort((a, b) => b.strength - a.strength)[0]
+    );
+  }
+  if (role === 'FREE_KICK') {
+    return (
+      outfield.find((p) => p.specialAbility === 'Freistoßspezialist') ??
+      [...outfield].sort((a, b) => b.strength - a.strength)[0]
+    );
+  }
+  return (
+    outfield.find((p) => p.specialAbility === 'Flankengott') ??
+    [...outfield]
+      .filter((p) => p.position === 'LA' || p.position === 'RA' || p.position === 'OM' || p.position === 'ZM')
+      .sort((a, b) => b.strength - a.strength)[0] ??
+    [...outfield].sort((a, b) => b.strength - a.strength)[0]
+  );
+}
+
+function pickHeaderTarget(teamPlayers: Player[], excludeId: string | undefined, rng: RNG = getRNG()): Player | undefined {
+  const pool = teamPlayers.filter((p) => p.position !== 'TW' && p.id !== excludeId);
+  const candidates = pool.length > 0 ? pool : teamPlayers.filter((p) => p.position !== 'TW');
+  if (candidates.length === 0) return undefined;
+
+  const weights = candidates.map((p) => {
+    let w = p.strength;
+    if (p.position === 'ST') w *= 2.2;
+    else if (p.position === 'IV') w *= 1.8;
+    if (p.specialAbility === 'Kopfballungeheuer') w *= 2.8;
+    return w;
+  });
+
+  const totalW = weights.reduce((a, b) => a + b, 0);
+  let r = rng.rand() * totalW;
+  for (let i = 0; i < candidates.length; i++) {
+    r -= weights[i];
+    if (r <= 0) return candidates[i];
+  }
+  return candidates[0];
+}
+
+function pickWeightedScorer(teamPlayers: Player[], rng: RNG = getRNG()): { scorer?: Player; assister?: Player } {
   const outfield = teamPlayers.filter((p) => p.position !== 'TW');
   if (outfield.length === 0) return {};
 
@@ -538,7 +638,7 @@ function pickWeightedScorer(teamPlayers: Player[]): { scorer?: Player; assister?
   });
 
   const totalW = weights.reduce((a, b) => a + b, 0);
-  let r = Math.random() * totalW;
+  let r = rng.rand() * totalW;
   let scorer = outfield[0];
   for (let i = 0; i < outfield.length; i++) {
     r -= weights[i];
@@ -549,7 +649,7 @@ function pickWeightedScorer(teamPlayers: Player[]): { scorer?: Player; assister?
   }
 
   const others = outfield.filter((p) => p.id !== scorer.id);
-  const assister = others.length > 0 ? others[Math.floor(Math.random() * others.length)] : undefined;
+  const assister = others.length > 0 ? rng.pick(others) : undefined;
   return { scorer, assister };
 }
 
@@ -637,7 +737,7 @@ export function initPenaltyShootout(
   };
 }
 
-export function stepPenaltyKick(session: LiveMatchSession, state: GameState): LiveMatchSession {
+export function stepPenaltyKick(session: LiveMatchSession, state: GameState, rng: RNG = getRNG()): LiveMatchSession {
   if (session.phase !== 'PENALTIES' || !session.homeClubId || !session.awayClubId) {
     return session;
   }
@@ -676,24 +776,32 @@ export function stepPenaltyKick(session: LiveMatchSession, state: GameState): Li
   const keeperStr = keeper?.strength ?? 6;
 
   const prob = clamp(
-    0.76 + (shooterStr - keeperStr) * 0.035 + (keeper?.specialAbility === 'Elfmetertöter' ? -0.15 : 0),
+    SET_PIECE_CONFIG.PENALTY_BASE_PROB +
+      (shooterStr - keeperStr) * 0.035 +
+      (keeper?.specialAbility === 'Elfmetertöter' ? -ABILITY_CONFIG.ELFMETERTOETER_SAVE_PENALTY : 0),
     0.35,
     0.95
   );
-  const scored = Math.random() < prob;
+  const scored = rng.rand() < prob;
 
-  const kickId = `pen_${turn}_r${shootout.currentRound}_${Date.now()}`;
+  const kickId = `pen_${turn}_r${shootout.currentRound}_${Date.now()}_${rng.rand().toString(36).slice(2, 6)}`;
   const kickText = scored
-    ? pick([
-        `${shooterName} läuft an ... VERWANDELT! Eiskalt ins Eck, keine Chance für ${keeperName}!`,
-        `TOR! ${shooterName} verlädt ${keeperName} und schiebt souverän unten rechts ein!`,
-        `DRIN! Krachender Schuss von ${shooterName} unter die Latte!`,
-      ])
-    : pick([
-        `GEHALTEN! ${keeperName} ahnt die Ecke und fischt den Schuss von ${shooterName} aus dem Winkel!`,
-        `VERSCHOSSEN! ${shooterName} setzt den Ball an den Außenpfosten! Das Stadion bebt!`,
-        `VORBEI! ${shooterName} zielt zu genau und verfehlt das Tor um Zentimeter!`,
-      ]);
+    ? pick(
+        [
+          `${shooterName} läuft an ... VERWANDELT! Eiskalt ins Eck, keine Chance für ${keeperName}!`,
+          `TOR! ${shooterName} verlädt ${keeperName} und schiebt souverän unten rechts ein!`,
+          `DRIN! Krachender Schuss von ${shooterName} unter die Latte!`,
+        ],
+        rng
+      )
+    : pick(
+        [
+          `GEHALTEN! ${keeperName} ahnt die Ecke und fischt den Schuss von ${shooterName} aus dem Winkel!`,
+          `VERSCHOSSEN! ${shooterName} setzt den Ball an den Außenpfosten! Das Stadion bebt!`,
+          `VORBEI! ${shooterName} zielt zu genau und verfehlt das Tor um Zentimeter!`,
+        ],
+        rng
+      );
 
   const kick: PenaltyKick = {
     id: kickId,
@@ -805,14 +913,14 @@ export function stepPenaltyKick(session: LiveMatchSession, state: GameState): Li
   };
 }
 
-export function stepLiveMatchMinute(session: LiveMatchSession, state: GameState): LiveMatchSession {
+export function stepLiveMatchMinute(session: LiveMatchSession, state: GameState, rng: RNG = getRNG()): LiveMatchSession {
   if (session.phase === 'FULLTIME' || session.phase === 'HALFTIME') {
     return session;
   }
 
   // If we are in penalty shootout, delegate to single kick step
   if (session.phase === 'PENALTIES') {
-    return stepPenaltyKick(session, state);
+    return stepPenaltyKick(session, state, rng);
   }
 
   const nextMin = session.minute + 1;
@@ -837,10 +945,10 @@ export function stepLiveMatchMinute(session: LiveMatchSession, state: GameState)
     const hProb = clamp(0.015 + (hStr - aStr) * 0.0005, 0.004, 0.032);
     const aProb = clamp(0.012 + (aStr - hStr) * 0.0005, 0.004, 0.03);
 
-    const r = Math.random();
+    const r = rng.rand();
     if (r < hProb) {
       const hPlayers = getClubOutfieldPlayers(hClub, state.players);
-      const { scorer } = pickWeightedScorer(hPlayers);
+      const { scorer } = pickWeightedScorer(hPlayers, rng);
       return {
         ...cm,
         homeGoals: cm.homeGoals + 1,
@@ -850,7 +958,7 @@ export function stepLiveMatchMinute(session: LiveMatchSession, state: GameState)
     }
     if (r < hProb + aProb) {
       const aPlayers = getClubOutfieldPlayers(aClub, state.players);
-      const { scorer } = pickWeightedScorer(aPlayers);
+      const { scorer } = pickWeightedScorer(aPlayers, rng);
       return {
         ...cm,
         awayGoals: cm.awayGoals + 1,
@@ -888,121 +996,320 @@ export function stepLiveMatchMinute(session: LiveMatchSession, state: GameState)
     const aAtt = aRating.attack + (session.userSide === 'AWAY' ? session.halftimeAttackBoost : 0);
     const aDef = aRating.defense + (session.userSide === 'AWAY' ? session.halftimeDefenseBoost : 0);
 
-    // Red card penalty
+    // Pressing & Red card modifiers
+    const homePressing = normalizePressing(effectiveHomeClub.tactics.pressing);
+    const awayPressing = normalizePressing(effectiveAwayClub.tactics.pressing);
+    const pressingPossDelta =
+      PRESSING_CONFIG.POSSESSION_BONUS[homePressing] - PRESSING_CONFIG.POSSESSION_BONUS[awayPressing];
+
     const userRedPenalty = userReds.length * 1.4;
     const oppRedPenalty = oppReds * 1.4;
     const hEff = hRating.totalStrength + 3.5 - (session.userSide === 'HOME' ? userRedPenalty : oppRedPenalty);
     const aEff = aRating.totalStrength - (session.userSide === 'AWAY' ? userRedPenalty : oppRedPenalty);
 
     // Smooth possession adjustment
-    const targetPoss = clamp(50 + (hEff - aEff) * 1.15, 30, 72);
+    const targetPoss = clamp(50 + (hEff - aEff) * 1.15 + pressingPossDelta, 28, 74);
     stats.homePossession = Math.round(stats.homePossession * 0.9 + targetPoss * 0.1);
 
     const hTeamPlayers = getClubOutfieldPlayers(effectiveHomeClub, state.players);
     const aTeamPlayers = getClubOutfieldPlayers(effectiveAwayClub, state.players);
+    const homeGK = getClubGK(effectiveHomeClub, state.players);
+    const awayGK = getClubGK(effectiveAwayClub, state.players);
 
-    const homeChanceRate = clamp(0.052 + (hAtt - aDef) * 0.0055, 0.02, 0.11);
-    const awayChanceRate = clamp(0.044 + (aAtt - hDef) * 0.005, 0.018, 0.1);
+    let homeChanceRate = clamp(0.052 + (hAtt - aDef) * 0.0055, 0.02, 0.11);
+    let awayChanceRate = clamp(0.044 + (aAtt - hDef) * 0.005, 0.018, 0.1);
 
-    const roll = Math.random();
-    if (roll < homeChanceRate) {
-      stats.homeShots += 1;
-      const { scorer, assister } = pickWeightedScorer(hTeamPlayers);
-      const gkRating = aRating.goalkeeper;
-      const goalProb = clamp(0.27 + (hAtt - gkRating) * 0.026, 0.14, 0.48);
+    // Pressing lowers opponent chance rate
+    homeChanceRate *= PRESSING_CONFIG.OPPONENT_CHANCE_MULTIPLIER[awayPressing];
+    awayChanceRate *= PRESSING_CONFIG.OPPONENT_CHANCE_MULTIPLIER[homePressing];
 
-      if (Math.random() < goalProb) {
-        homeGoals += 1;
+    // Offside trap lowers opponent chance rate
+    if (effectiveAwayClub.tactics.offsideTrap) {
+      homeChanceRate *= 1 - OFFSIDE_TRAP_CONFIG.OPPONENT_CHANCE_REDUCTION;
+    }
+    if (effectiveHomeClub.tactics.offsideTrap) {
+      awayChanceRate *= 1 - OFFSIDE_TRAP_CONFIG.OPPONENT_CHANCE_REDUCTION;
+    }
+
+    const resolveAttackingChance = (
+      side: 'HOME' | 'AWAY',
+      attClub: Club,
+      defClub: Club,
+      attPlayers: Player[],
+      defGK: Player,
+      attRating: number,
+      gkRating: number
+    ) => {
+      if (side === 'HOME') stats.homeShots += 1;
+      else stats.awayShots += 1;
+
+      const baseOpenProb = clamp(
+        (side === 'HOME' ? 0.27 : 0.25) + (attRating - gkRating) * 0.026,
+        side === 'HOME' ? 0.14 : 0.12,
+        side === 'HOME' ? 0.48 : 0.46
+      );
+
+      // 1. Check Offside Trap breakthrough risk
+      const offsideBreakthrough =
+        defClub.tactics.offsideTrap && rng.rand() < OFFSIDE_TRAP_CONFIG.BREAKTHROUGH_RISK;
+
+      if (offsideBreakthrough) {
+        const { scorer, assister } = pickWeightedScorer(attPlayers, rng);
+        const sName = scorer ? getPlayerName(scorer) : attClub.shortName;
+        const goalProb = clamp(baseOpenProb + OFFSIDE_TRAP_CONFIG.BREAKTHROUGH_GOAL_PROB_BONUS, 0.14, 0.72);
+        if (rng.rand() < goalProb) {
+          if (side === 'HOME') homeGoals += 1;
+          else awayGoals += 1;
+          if (scorer) goalScorers.push(scorer.id);
+          if (assister) assisters.push(assister.id);
+          events.push(
+            makeMatchEvent(
+              nextMin,
+              'GOAL',
+              side,
+              `Abseitsfalle ausgehebelt! ${sName} läuft allein auf ${getPlayerName(defGK)} zu und trifft für ${attClub.shortName}!`,
+              { playerId: scorer?.id, assistPlayerId: assister?.id }
+            )
+          );
+        } else {
+          events.push(
+            makeMatchEvent(
+              nextMin,
+              'SAVE',
+              side,
+              `Durchbruch nach Missverständnis in der Abseitsfalle! ${sName} scheitert frei vor ${getPlayerName(defGK)}!`
+            )
+          );
+        }
+        return;
+      }
+
+      // 2. Classify chance into Penalty, Free Kick, Corner, or Open Play
+      const spRoll = rng.rand();
+
+      if (spRoll < SET_PIECE_CONFIG.PENALTY_CHANCE_SHARE) {
+        const taker = resolveSetPieceTaker(attClub, attPlayers, 'PENALTY');
+        const takerName = taker ? getPlayerName(taker) : attClub.shortName;
+        const keeperName = getPlayerName(defGK);
+        const specialBonus =
+          taker?.specialAbility === 'Knipser' || taker?.specialAbility === 'Freistoßspezialist'
+            ? SET_PIECE_CONFIG.PENALTY_SPECIAL_BONUS
+            : 0;
+        const gkSavePenalty =
+          defGK.specialAbility === 'Elfmetertöter' ? ABILITY_CONFIG.ELFMETERTOETER_SAVE_PENALTY : 0;
+        const penProb = clamp(
+          SET_PIECE_CONFIG.PENALTY_BASE_PROB +
+            ((taker?.strength ?? 6) - defGK.strength) * SET_PIECE_CONFIG.PENALTY_STRENGTH_FACTOR +
+            specialBonus -
+            gkSavePenalty,
+          0.35,
+          0.95
+        );
+
+        if (rng.rand() < penProb) {
+          if (side === 'HOME') homeGoals += 1;
+          else awayGoals += 1;
+          if (taker) goalScorers.push(taker.id);
+          events.push(
+            makeMatchEvent(
+              nextMin,
+              'GOAL',
+              side,
+              `ELFMETER für ${attClub.name}! ${takerName} tritt an und verwandelt eiskalt gegen ${keeperName}!`,
+              { playerId: taker?.id }
+            )
+          );
+        } else {
+          events.push(
+            makeMatchEvent(
+              nextMin,
+              'PENALTY_MISS',
+              side,
+              defGK.specialAbility === 'Elfmetertöter'
+                ? `ELFMETER-PARADE! Elfmetertöter ${keeperName} entschärft den Strafstoß von ${takerName}!`
+                : `ELFMETER GEHALTEN! ${keeperName} pariert den Strafstoß von ${takerName}!`,
+              { playerId: taker?.id }
+            )
+          );
+        }
+        return;
+      }
+
+      if (spRoll < SET_PIECE_CONFIG.PENALTY_CHANCE_SHARE + SET_PIECE_CONFIG.FREE_KICK_CHANCE_SHARE) {
+        const taker = resolveSetPieceTaker(attClub, attPlayers, 'FREE_KICK');
+        const takerName = taker ? getPlayerName(taker) : attClub.shortName;
+        const fkProb = clamp(
+          SET_PIECE_CONFIG.FREE_KICK_BASE_PROB +
+            ((taker?.strength ?? 6) - gkRating) * SET_PIECE_CONFIG.FREE_KICK_STRENGTH_FACTOR +
+            (taker?.specialAbility === 'Freistoßspezialist' ? SET_PIECE_CONFIG.FREE_KICK_SPECIALIST_BONUS : 0),
+          0.1,
+          0.55
+        );
+
+        if (rng.rand() < fkProb) {
+          if (side === 'HOME') homeGoals += 1;
+          else awayGoals += 1;
+          if (taker) goalScorers.push(taker.id);
+          events.push(
+            makeMatchEvent(
+              nextMin,
+              'GOAL',
+              side,
+              `FREISTOSS-TOR! ${takerName} zirkelt den Ball für ${attClub.shortName} unhaltbar über die Mauer in den Winkel!`,
+              { playerId: taker?.id }
+            )
+          );
+        } else if (rng.rand() < 0.55) {
+          events.push(
+            makeMatchEvent(
+              nextMin,
+              'SAVE',
+              side,
+              `Direkter Freistoß durch ${takerName} – ${getPlayerName(defGK)} lenkt den Schuss über die Latte.`
+            )
+          );
+        }
+        return;
+      }
+
+      if (
+        spRoll <
+        SET_PIECE_CONFIG.PENALTY_CHANCE_SHARE +
+          SET_PIECE_CONFIG.FREE_KICK_CHANCE_SHARE +
+          SET_PIECE_CONFIG.CORNER_CHANCE_SHARE
+      ) {
+        if (side === 'HOME') stats.homeCorners += 1;
+        else stats.awayCorners += 1;
+        const taker = resolveSetPieceTaker(attClub, attPlayers, 'CORNER');
+        const headerTarget = pickHeaderTarget(attPlayers, taker?.id, rng);
+        const takerName = taker ? getPlayerName(taker) : attClub.shortName;
+        const targetName = headerTarget ? getPlayerName(headerTarget) : 'der Angreifer';
+
+        const cornerProb = clamp(
+          SET_PIECE_CONFIG.CORNER_BASE_PROB +
+            ((taker?.strength ?? 6) - 6) * SET_PIECE_CONFIG.CORNER_TAKER_STRENGTH_FACTOR +
+            (attRating - gkRating) * 0.02 +
+            (taker?.specialAbility === 'Flankengott' ? SET_PIECE_CONFIG.CORNER_FLANKENGOTT_BONUS : 0) +
+            (headerTarget?.specialAbility === 'Kopfballungeheuer' ? SET_PIECE_CONFIG.KOPFBALLUNGEHEUER_BONUS : 0),
+          0.12,
+          0.52
+        );
+
+        if (rng.rand() < cornerProb) {
+          if (side === 'HOME') homeGoals += 1;
+          else awayGoals += 1;
+          if (headerTarget) goalScorers.push(headerTarget.id);
+          if (taker && taker.id !== headerTarget?.id) assisters.push(taker.id);
+          events.push(
+            makeMatchEvent(
+              nextMin,
+              'GOAL',
+              side,
+              `TOR nach Ecke von ${takerName}! ${targetName} steigt am höchsten und köpft für ${attClub.shortName} ein!`,
+              { playerId: headerTarget?.id, assistPlayerId: taker?.id }
+            )
+          );
+        } else if (rng.rand() < 0.5) {
+          events.push(
+            makeMatchEvent(
+              nextMin,
+              'SAVE',
+              side,
+              `Gefährliche Ecke von ${takerName} auf ${targetName} – knapp über das Tor geköpft!`
+            )
+          );
+        }
+        return;
+      }
+
+      // Open play chance
+      const { scorer, assister } = pickWeightedScorer(attPlayers, rng);
+      const hasFlankengott = attPlayers.some((p) => p.specialAbility === 'Flankengott');
+      const goalProb = clamp(
+        baseOpenProb +
+          (hasFlankengott ? ABILITY_CONFIG.FLANKENGOTT_OPEN_PLAY_BONUS : 0) +
+          (scorer?.specialAbility === 'Knipser' ? ABILITY_CONFIG.KNIPSER_OPEN_PLAY_BONUS : 0),
+        0.12,
+        0.54
+      );
+
+      if (rng.rand() < goalProb) {
+        if (side === 'HOME') homeGoals += 1;
+        else awayGoals += 1;
         if (scorer) goalScorers.push(scorer.id);
         if (assister) assisters.push(assister.id);
-        const sName = scorer ? getPlayerName(scorer) : homeClub.shortName;
+        const sName = scorer ? getPlayerName(scorer) : attClub.shortName;
         const aName = assister ? getPlayerName(assister) : '';
-        const goalTexts = [
-          `TOOOOR für ${homeClub.name}! ${sName} hämmert die Kugel nach Zuspiel von ${aName} unhaltbar ins linke Eck!`,
-          `TOR! Traumflanke von ${aName} — ${sName} steigt am höchsten und köpft wuchtig ein!`,
-          `TOR für ${homeClub.shortName}! ${sName} tanzt im Strafraum zwei Gegenspieler aus und schiebt eiskalt ein!`,
-          `JUBEL IM ${homeClub.stadium.name.toUpperCase()}! ${sName} zieht aus 22 Metern ab – Traumtor in den Winkel!`,
-        ];
+        const goalTexts =
+          side === 'HOME'
+            ? [
+                `TOOOOR für ${attClub.name}! ${sName} hämmert die Kugel nach Zuspiel von ${aName} unhaltbar ins linke Eck!`,
+                `TOR! Traumflanke von ${aName} — ${sName} steigt am höchsten und köpft wuchtig ein!`,
+                `TOR für ${attClub.shortName}! ${sName} tanzt im Strafraum zwei Gegenspieler aus und schiebt eiskalt ein!`,
+                `JUBEL IM ${attClub.stadium.name.toUpperCase()}! ${sName} zieht aus 22 Metern ab – Traumtor in den Winkel!`,
+              ]
+            : [
+                `TOR für ${attClub.name}! Blitzkonter über ${aName}, ${sName} vollendet trocken ins kurze Eck!`,
+                `Aus dem Nichts schlägt ${attClub.shortName} zu! ${sName} stochert den Ball über die Linie.`,
+                `TOOOOR für die Gäste! ${sName} verwandelt einen präzisen Steckpass eiskalt.`,
+              ];
         events.push(
-          makeMatchEvent(nextMin, 'GOAL', 'HOME', pick(goalTexts), {
+          makeMatchEvent(nextMin, 'GOAL', side, pick(goalTexts, rng), {
             playerId: scorer?.id,
             assistPlayerId: assister?.id,
           })
         );
-      } else if (Math.random() < 0.48) {
-        if (Math.random() < 0.45) stats.homeCorners += 1;
-        const sName = scorer ? getPlayerName(scorer) : 'Der Stürmer';
-        events.push(
-          makeMatchEvent(
-            nextMin,
-            'SAVE',
-            'HOME',
-            pick([
-              `Riesentat! ${sName} kommt frei zum Abschluss, doch der Gästetorwart lenkt den Ball noch an die Latte!`,
-              `Knapp vorbei! ${sName} prüft den Keeper aus spitzem Winkel – Ecke für ${homeClub.shortName}.`,
-              `Pfosten! Das Aluminium rettet ${awayClub.shortName} nach einem Gewaltschuss von ${sName}!`,
-            ])
-          )
-        );
-      }
-    } else if (roll < homeChanceRate + awayChanceRate) {
-      stats.awayShots += 1;
-      const { scorer, assister } = pickWeightedScorer(aTeamPlayers);
-      const gkRating = hRating.goalkeeper;
-      const goalProb = clamp(0.25 + (aAtt - gkRating) * 0.026, 0.12, 0.46);
-
-      if (Math.random() < goalProb) {
-        awayGoals += 1;
-        if (scorer) goalScorers.push(scorer.id);
-        if (assister) assisters.push(assister.id);
-        const sName = scorer ? getPlayerName(scorer) : awayClub.shortName;
-        const aName = assister ? getPlayerName(assister) : '';
-        events.push(
-          makeMatchEvent(
-            nextMin,
-            'GOAL',
-            'AWAY',
-            pick([
-              `TOR für ${awayClub.name}! Blitzkonter über ${aName}, ${sName} vollendet trocken ins kurze Eck!`,
-              `Aus dem Nichts schlägt ${awayClub.shortName} zu! ${sName} stochert den Ball nach einer Ecke über die Linie.`,
-              `TOOOOR für die Gäste! ${sName} verwandelt einen präzisen Steckpass eiskalt.`,
-            ]),
-            {
-              playerId: scorer?.id,
-              assistPlayerId: assister?.id,
-            }
-          )
-        );
-      } else if (Math.random() < 0.48) {
-        if (Math.random() < 0.45) stats.awayCorners += 1;
+      } else if (rng.rand() < 0.48) {
+        if (rng.rand() < 0.45) {
+          if (side === 'HOME') stats.homeCorners += 1;
+          else stats.awayCorners += 1;
+        }
         const sName = scorer ? getPlayerName(scorer) : 'Der Angreifer';
         events.push(
           makeMatchEvent(
             nextMin,
             'SAVE',
-            'AWAY',
-            pick([
-              `Glanzparade! Unser Schlussmann fischt den Schlenzer von ${sName} aus dem Kreuzeck.`,
-              `Durchatmen im Stadion: ${sName} verzieht aus 14 Metern hauchdünn.`,
-            ])
+            side,
+            side === 'HOME'
+              ? pick(
+                  [
+                    `Riesentat! ${sName} kommt frei zum Abschluss, doch ${getPlayerName(defGK)} lenkt den Ball noch an die Latte!`,
+                    `Knapp vorbei! ${sName} prüft den Keeper aus spitzem Winkel – Ecke für ${attClub.shortName}.`,
+                    `Pfosten! Das Aluminium rettet ${defClub.shortName} nach einem Gewaltschuss von ${sName}!`,
+                  ],
+                  rng
+                )
+              : pick(
+                  [
+                    `Glanzparade! ${getPlayerName(defGK)} fischt den Schlenzer von ${sName} aus dem Kreuzeck.`,
+                    `Durchatmen im Stadion: ${sName} verzieht aus 14 Metern hauchdünn.`,
+                  ],
+                  rng
+                )
           )
         );
       }
+    };
+
+    const roll = rng.rand();
+    if (roll < homeChanceRate) {
+      resolveAttackingChance('HOME', effectiveHomeClub, effectiveAwayClub, hTeamPlayers, awayGK, hAtt, aRating.goalkeeper);
+    } else if (roll < homeChanceRate + awayChanceRate) {
+      resolveAttackingChance('AWAY', effectiveAwayClub, effectiveHomeClub, aTeamPlayers, homeGK, aAtt, hRating.goalkeeper);
     } else {
       // Cards / Foul check based on effort level
       const userEffort: EffortLevel = session.userTactics?.effort ?? 'NORMAL';
       const cardMod = userEffort === 'BRUTAL' ? 2.1 : userEffort === 'VOLLGAS' ? 1.4 : userEffort === 'SCHONEN' ? 0.55 : 1.0;
-      if (Math.random() < 0.024 * cardMod) {
-        const isUserFoul = Math.random() < (userEffort === 'BRUTAL' ? 0.65 : 0.48);
+      if (rng.rand() < 0.024 * cardMod) {
+        const isUserFoul = rng.rand() < (userEffort === 'BRUTAL' ? 0.65 : 0.48);
         const side: 'HOME' | 'AWAY' = isUserFoul ? session.userSide : session.userSide === 'HOME' ? 'AWAY' : 'HOME';
         const pool = side === 'HOME' ? hTeamPlayers : aTeamPlayers;
-        const offender = pool.filter((p) => p.position !== 'TW' && !userReds.includes(p.id))[
-          Math.floor(Math.random() * Math.max(1, pool.length - 1))
-        ];
+        const candidates = pool.filter((p) => p.position !== 'TW' && !userReds.includes(p.id));
+        const offender = candidates.length > 0 ? rng.pick(candidates) : undefined;
 
         if (offender) {
           const alreadyYellow = isUserFoul && userYellows.includes(offender.id);
-          if (alreadyYellow || (Math.random() < 0.05 && nextMin > 25)) {
+          if (alreadyYellow || (rng.rand() < 0.05 && nextMin > 25)) {
             if (side === 'HOME') stats.homeReds += 1;
             else stats.awayReds += 1;
             if (isUserFoul) userReds.push(offender.id);
@@ -1153,7 +1460,7 @@ export function stepLiveMatchMinute(session: LiveMatchSession, state: GameState)
   };
 }
 
-export function fastForwardMatchToEnd(session: LiveMatchSession, state: GameState): LiveMatchSession {
+export function fastForwardMatchToEnd(session: LiveMatchSession, state: GameState, rng: RNG = getRNG()): LiveMatchSession {
   let curr = { ...session };
   if (curr.phase === 'PRE_MATCH') curr.phase = 'FIRST_HALF';
   let guard = 0;
@@ -1162,15 +1469,15 @@ export function fastForwardMatchToEnd(session: LiveMatchSession, state: GameStat
     if (curr.phase === 'HALFTIME') {
       curr = applyHalftimeSpeech(curr, 'ANALYZE');
     } else if (curr.phase === 'PENALTIES') {
-      curr = stepPenaltyKick(curr, state);
+      curr = stepPenaltyKick(curr, state, rng);
     } else {
-      curr = stepLiveMatchMinute(curr, state);
+      curr = stepLiveMatchMinute(curr, state, rng);
     }
   }
   return curr;
 }
 
-export function finalizeMatchdayResults(session: LiveMatchSession, state: GameState): GameState {
+export function finalizeMatchdayResults(session: LiveMatchSession, state: GameState, rng: RNG = getRNG()): GameState {
   const cal = state.calendar[state.weekIndex];
   const nextClubs = { ...state.clubs };
   const nextPlayers = { ...state.players };
@@ -1210,7 +1517,7 @@ export function finalizeMatchdayResults(session: LiveMatchSession, state: GameSt
         let penaltyScore: string | undefined;
 
         if (isKnockout && hg === ag) {
-          const res = resolveKnockoutDraw(home, away, nextPlayers, hg, ag);
+          const res = resolveKnockoutDraw(home, away, nextPlayers, hg, ag, rng);
           hg = res.homeGoals;
           ag = res.awayGoals;
           decidedByPenalties = res.decidedByPenalties;
@@ -1222,7 +1529,7 @@ export function finalizeMatchdayResults(session: LiveMatchSession, state: GameSt
           homeGoals: hg,
           awayGoals: ag,
           played: true,
-          attendance: home && away ? calculateMatchAttendance(home, away, isKnockout) : 15000,
+          attendance: home && away ? calculateMatchAttendance(home, away, isKnockout, rng) : 15000,
           decidedByPenalties,
           penaltyScore,
         };
@@ -1230,7 +1537,7 @@ export function finalizeMatchdayResults(session: LiveMatchSession, state: GameSt
 
       // Also simulate the other league on LIGA weeks silently!
       if (cal.type === 'LIGA' && fix.round === cal.leagueRound) {
-        const sim = simulateQuickMatch(fix, nextClubs, nextPlayers, false);
+        const sim = simulateQuickMatch(fix, nextClubs, nextPlayers, false, rng);
         return {
           ...fix,
           homeGoals: sim.homeGoals,
@@ -1268,7 +1575,7 @@ export function finalizeMatchdayResults(session: LiveMatchSession, state: GameSt
             attendance: session.attendance,
           };
         }
-        const sim = simulateQuickMatch(f, nextClubs, nextPlayers, false);
+        const sim = simulateQuickMatch(f, nextClubs, nextPlayers, false, rng);
         return {
           ...f,
           homeGoals: sim.homeGoals,
@@ -1296,7 +1603,7 @@ export function finalizeMatchdayResults(session: LiveMatchSession, state: GameSt
         // AI match simulation for Leg 2:
         const home = nextClubs[f.homeClubId];
         const away = nextClubs[f.awayClubId];
-        const sim = simulateQuickMatch(f, nextClubs, nextPlayers, false);
+        const sim = simulateQuickMatch(f, nextClubs, nextPlayers, false, rng);
         let hg = sim.homeGoals;
         let ag = sim.awayGoals;
         let decidedByPenalties = false;
@@ -1306,7 +1613,7 @@ export function finalizeMatchdayResults(session: LiveMatchSession, state: GameSt
         const goals3 = (leg1?.awayGoals ?? 0) + hg;
         const goals16 = (leg1?.homeGoals ?? 0) + ag;
         if (goals3 === goals16) {
-          const res = resolveKnockoutDraw(home, away, nextPlayers, hg, ag);
+          const res = resolveKnockoutDraw(home, away, nextPlayers, hg, ag, rng);
           hg = res.homeGoals;
           ag = res.awayGoals;
           decidedByPenalties = res.decidedByPenalties;
@@ -1343,12 +1650,12 @@ export function finalizeMatchdayResults(session: LiveMatchSession, state: GameSt
           nextPlayers[p.id] = {
             ...nextPlayers[p.id],
             seasonMatches: nextPlayers[p.id].seasonMatches + 1,
-            ratingSum: nextPlayers[p.id].ratingSum + (2.5 + Math.random() * 1.8),
+            ratingSum: nextPlayers[p.id].ratingSum + (2.5 + rng.rand() * 1.8),
             ratingCount: nextPlayers[p.id].ratingCount + 1,
           };
         });
         for (let g = 0; g < goals; g++) {
-          const { scorer, assister } = pickWeightedScorer(lineup);
+          const { scorer, assister } = pickWeightedScorer(lineup, rng);
           if (scorer) {
             nextPlayers[scorer.id] = {
               ...nextPlayers[scorer.id],
@@ -1368,7 +1675,8 @@ export function finalizeMatchdayResults(session: LiveMatchSession, state: GameSt
 
   // User match stats, freshness, ratings, cards, gate receipts, manager stats
   let manager = { ...state.manager };
-  let financeHistory = [...state.financeHistory];
+  let ticketIncome = 0;
+  let prizeIncome = 0;
 
   // Tick down existing suspensions for user's players BEFORE applying new cards from today
   Object.values(nextPlayers)
@@ -1395,19 +1703,34 @@ export function finalizeMatchdayResults(session: LiveMatchSession, state: GameSt
       ...session.userSubbedOutIds,
     ]);
 
+    const pressingLevel = normalizePressing(session.userTactics?.pressing ?? userClub.tactics.pressing);
     const effortDrop =
-      session.userTactics?.effort === 'BRUTAL' ? 17 : session.userTactics?.effort === 'VOLLGAS' ? 13 : session.userTactics?.effort === 'SCHONEN' ? 6 : 9;
+      (session.userTactics?.effort === 'BRUTAL'
+        ? 17
+        : session.userTactics?.effort === 'VOLLGAS'
+        ? 13
+        : session.userTactics?.effort === 'SCHONEN'
+        ? 6
+        : 9) + PRESSING_CONFIG.FRESHNESS_DROP_DELTA[pressingLevel];
+
+    const captainId = session.userTactics?.captainId ?? userClub.tactics.captainId;
+    const captainParticipated = Boolean(captainId && participatedIds.has(captainId));
+    const lossMoraleDelta = captainParticipated
+      ? Math.round(-4 * (1 - CAPTAIN_CONFIG.TRAILING_MORALE_MITIGATION))
+      : -4;
 
     participatedIds.forEach((pid) => {
       const p = nextPlayers[pid];
       if (!p) return;
       const staminaProtection = p.stamina / 160; // better stamina reduces freshness loss
-      const drop = Math.round(effortDrop * (1.25 - staminaProtection));
+      const abilityFactor =
+        p.specialAbility === 'Laufwunder' ? 1 - ABILITY_CONFIG.LAUFWUNDER_FRESHNESS_REDUCTION : 1.0;
+      const drop = Math.round(effortDrop * abilityFactor * (1.25 - staminaProtection));
       const goalsByP = session.goalScorerPlayerIds.filter((id) => id === pid).length;
       const assistsByP = session.assistPlayerIds.filter((id) => id === pid).length;
 
       const baseGrade = userWon ? 2.4 : userDrew ? 3.2 : 4.0;
-      const grade = clamp(Number((baseGrade - goalsByP * 0.55 - assistsByP * 0.3 + (Math.random() * 1.1 - 0.5)).toFixed(1)), 1.0, 6.0);
+      const grade = clamp(Number((baseGrade - goalsByP * 0.55 - assistsByP * 0.3 + (rng.rand() * 1.1 - 0.5)).toFixed(1)), 1.0, 6.0);
 
       const newYellow = session.userYellowCardedIds.includes(pid) ? p.yellowCards + 1 : p.yellowCards;
       const newRed = session.userRedCardedIds.includes(pid) ? p.redCards + 1 : p.redCards;
@@ -1417,7 +1740,7 @@ export function finalizeMatchdayResults(session: LiveMatchSession, state: GameSt
       nextPlayers[pid] = {
         ...p,
         freshness: clamp(p.freshness - drop, 10, 100),
-        morale: clamp(p.morale + (userWon ? 4 : userDrew ? 0 : -4), 10, 100),
+        morale: clamp(p.morale + (userWon ? 4 : userDrew ? 0 : lossMoraleDelta), 10, 100),
         form: clamp(p.form + (userWon && grade <= 2.5 ? 1 : !userWon && grade >= 4.5 ? -1 : 0), 1, 10),
         seasonGoals: p.seasonGoals + goalsByP,
         seasonAssists: p.seasonAssists + assistsByP,
@@ -1442,8 +1765,6 @@ export function finalizeMatchdayResults(session: LiveMatchSession, state: GameSt
     });
 
     // Gate receipts (Home match) & Sponsor win bonus & Pokal prize money
-    let ticketIncome = 0;
-    let prizeIncome = 0;
     if (session.userSide === 'HOME') {
       const s = userClub.stadium;
       const totalCap = Math.max(1, s.standingCapacity + s.seatedCapacity + s.vipCapacity);
@@ -1461,16 +1782,6 @@ export function finalizeMatchdayResults(session: LiveMatchSession, state: GameSt
     }
     if (cal.type === 'POKAL' && userWon) {
       prizeIncome += state.pokalRound * 260000;
-    }
-
-    userClub.balance += ticketIncome + prizeIncome;
-
-    if (financeHistory.length > 0 && financeHistory[0].week === cal.week && financeHistory[0].season === state.season) {
-      const top = { ...financeHistory[0] };
-      top.ticketIncome += ticketIncome;
-      top.prizeIncome += prizeIncome;
-      top.netResult += ticketIncome + prizeIncome;
-      financeHistory[0] = top;
     }
 
     // Manager stats & confidence
@@ -1524,9 +1835,27 @@ export function finalizeMatchdayResults(session: LiveMatchSession, state: GameSt
     pokalFixtures,
     relegationFixtures,
     manager,
-    financeHistory,
     news: newNews.slice(0, 60),
   };
+
+  if (session.userFixtureId && session.userSide) {
+    if (ticketIncome > 0) {
+      nextState = postFinance(nextState, {
+        category: 'TICKETS',
+        amount: ticketIncome,
+        label: `Zuschauereinnahmen (${session.attendance.toLocaleString('de-DE')} Fans)`,
+      });
+    }
+    if (prizeIncome > 0) {
+      nextState = postFinance(nextState, {
+        category: 'PRIZE',
+        amount: prizeIncome,
+        label: cal.type === 'POKAL'
+          ? `Pokal-Prämie (Runde ${state.pokalRound})`
+          : `Siegprämie (${userClub.sponsor.name})`,
+      });
+    }
+  }
 
   // Advance Pokal round if we just finished a Pokal week
   if (cal.type === 'POKAL') {

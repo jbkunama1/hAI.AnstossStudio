@@ -2,5 +2,7 @@
   "name": "ANSTOSS Studio",
   "description": "Moderner Fußballmanager im Stil der 90er-Klassiker mit 1. & 2. Liga, Pokal, Taktik, Training, Finanzen, Transfermarkt und Live-Konferenz.",
   "requestFramePermissions": [],
-  "majorCapabilities": []
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

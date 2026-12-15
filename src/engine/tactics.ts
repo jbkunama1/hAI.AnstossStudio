@@ -1,4 +1,16 @@
-import { Club, EffortLevel, FormationKey, Mentality, Player, Position, PositionGroup, Tactics } from '../types/game';
+import { ABILITY_CONFIG, CAPTAIN_CONFIG } from '../data/balanceConfig';
+import {
+  Club,
+  EffortLevel,
+  FormationKey,
+  Mentality,
+  Player,
+  Position,
+  PositionGroup,
+  PressingLevel,
+  SpecialAbility,
+  Tactics,
+} from '../types/game';
 
 export interface FormationSlot {
   index: number;
@@ -76,6 +88,14 @@ export const FORMATIONS: Record<FormationKey, FormationSlot[]> = {
   ],
 };
 
+export function normalizePressing(pressing: PressingLevel | boolean | undefined): PressingLevel {
+  if (pressing === 'NIEDRIG' || pressing === 'MITTEL' || pressing === 'HOCH') {
+    return pressing;
+  }
+  if (pressing === true) return 'HOCH';
+  return 'NIEDRIG';
+}
+
 export function getPositionGroup(pos: Position): PositionGroup {
   if (pos === 'TW') return 'TW';
   if (pos === 'IV' || pos === 'LV' || pos === 'RV') return 'ABW';
@@ -123,11 +143,12 @@ export function isPlayerAvailable(player: Player): boolean {
   return player.injuredWeeks === 0 && player.suspendedMatches === 0;
 }
 
-export function getPlayerEffectiveStrength(player: Player, targetRole?: Position): number {
+export function getPlayerEffectiveStrength(player: Player, targetRole?: Position, moraleBoost = 0): number {
   const fit = targetRole ? getPositionFit(player, targetRole) : 1.0;
   const formFactor = 0.88 + (player.form / 10) * 0.22; // ~0.90 to 1.10
   const freshnessFactor = 0.72 + (player.freshness / 100) * 0.32; // ~0.72 to 1.04
-  const moraleFactor = 0.9 + (player.morale / 100) * 0.14; // ~0.90 to 1.04
+  const effectiveMorale = Math.min(100, Math.max(0, player.morale + moraleBoost));
+  const moraleFactor = 0.9 + (effectiveMorale / 100) * 0.14; // ~0.90 to 1.04
   const raw = player.strength * fit * formFactor * freshnessFactor * moraleFactor;
   return Number(Math.max(0.5, raw).toFixed(1));
 }
@@ -183,7 +204,7 @@ export function autoPickLineup(clubPlayers: Player[], formation: FormationKey): 
     mentality: 'NORMAL',
     effort: 'NORMAL',
     offsideTrap: false,
-    pressing: false,
+    pressing: 'NIEDRIG',
     captainId: captain?.id ?? null,
     penaltyTakerId: penaltyTaker?.id ?? null,
     freeKickTakerId: freeKickTaker?.id ?? null,
@@ -220,6 +241,7 @@ export function calculateTeamRatings(club: Club, allPlayers: Record<string, Play
   let validCount = 0;
   let incompleteSlots = 0;
 
+  const availableStarters: { slotRole: Position; player: Player }[] = [];
   slots.forEach((slot, idx) => {
     const pid = club.tactics.lineupIds[idx];
     const player = pid ? allPlayers[pid] : undefined;
@@ -227,18 +249,32 @@ export function calculateTeamRatings(club: Club, allPlayers: Record<string, Play
       incompleteSlots += 1;
       return;
     }
-    const eff = getPlayerEffectiveStrength(player, slot.role);
+    availableStarters.push({ slotRole: slot.role, player });
+  });
+
+  const captainOnPitch = Boolean(
+    club.tactics.captainId && availableStarters.some((s) => s.player.id === club.tactics.captainId)
+  );
+  const captainMoraleBoost = captainOnPitch ? CAPTAIN_CONFIG.FIELD_MORALE_BONUS : 0;
+
+  const abwehrchefEntry = availableStarters.find((s) => s.player.specialAbility === 'Abwehrchef');
+
+  availableStarters.forEach(({ slotRole, player }) => {
+    const eff = getPlayerEffectiveStrength(player, slotRole, captainMoraleBoost);
     sum += eff;
     freshSum += player.freshness;
-    moraleSum += player.morale;
+    moraleSum += Math.min(100, player.morale + captainMoraleBoost);
     stamSum += player.stamina;
     validCount += 1;
 
-    const grp = getPositionGroup(slot.role);
+    const grp = getPositionGroup(slotRole);
     if (grp === 'TW') {
       gk = eff;
     } else if (grp === 'ABW') {
-      defSum += eff;
+      const abwehrchefBonus =
+        abwehrchefEntry && abwehrchefEntry.player.id !== player.id ? ABILITY_CONFIG.ABWEHRCHEF_DEFENSE_BONUS : 0;
+      defSum += eff + abwehrchefBonus;
+      sum += abwehrchefBonus;
       defCount += 1;
     } else if (grp === 'MF') {
       midSum += eff;
@@ -280,17 +316,64 @@ export function calculateTeamRatings(club: Club, allPlayers: Record<string, Play
   };
 }
 
-export const MENTALITY_LABELS: Record<Mentality, { label: string; desc: string }> = {
-  ABWEHRRIEGEL: { label: 'Abwehrriegel', desc: 'Tief stehen, Strafraum dichtmachen' },
-  KONTER: { label: 'Konter', desc: 'Kompakt verteidigen, blitzschnell umschalten' },
-  NORMAL: { label: 'Ausgewogen', desc: 'Kontrollierter Spielaufbau ohne Risiko' },
-  OFFENSIV: { label: 'Offensiv', desc: 'Früh stören, Druck über beide Flügel' },
-  BRECHSTANGE: { label: 'Brechstange', desc: 'Alles nach vorn, hohe Bälle in den Strafraum' },
+export const MENTALITY_LABELS: Record<Mentality, { label: string; desc: string; tooltip: string }> = {
+  ABWEHRRIEGEL: {
+    label: 'Abwehrriegel',
+    desc: 'Tief stehen, Strafraum dichtmachen',
+    tooltip: 'Angriff -0,9 · Abwehr +1,1',
+  },
+  KONTER: {
+    label: 'Konter',
+    desc: 'Kompakt verteidigen, blitzschnell umschalten',
+    tooltip: 'Angriff -0,3 · Abwehr +0,5',
+  },
+  NORMAL: {
+    label: 'Ausgewogen',
+    desc: 'Kontrollierter Spielaufbau ohne Risiko',
+    tooltip: 'Angriff ±0 · Abwehr ±0',
+  },
+  OFFENSIV: {
+    label: 'Offensiv',
+    desc: 'Früh stören, Druck über beide Flügel',
+    tooltip: 'Angriff +0,7 · Abwehr -0,5',
+  },
+  BRECHSTANGE: {
+    label: 'Brechstange',
+    desc: 'Alles nach vorn, hohe Bälle in den Strafraum',
+    tooltip: 'Angriff +1,3 · Abwehr -1,1',
+  },
 };
 
-export const EFFORT_LABELS: Record<EffortLevel, { label: string; desc: string }> = {
-  SCHONEN: { label: 'Kräfte sparen', desc: 'Schont Frische, geringes Kartenrisiko' },
-  NORMAL: { label: 'Normal', desc: 'Solider Einsatz über 90 Minuten' },
-  VOLLGAS: { label: 'Vollgas', desc: 'Hohe Zweikampfintensität, kostet mehr Frische' },
-  BRUTAL: { label: 'Brecheisen (120%)', desc: 'Maximale Härte, hohes Gelb-Rot-Risiko' },
+export const EFFORT_LABELS: Record<EffortLevel, { label: string; desc: string; tooltip: string }> = {
+  SCHONEN: {
+    label: 'Kräfte sparen',
+    desc: 'Schont Frische, geringes Kartenrisiko',
+    tooltip: 'Teamstärke ×0,94 · Frischeverlust -6 · Kartenrisiko ×0,55',
+  },
+  NORMAL: {
+    label: 'Normal',
+    desc: 'Solider Einsatz über 90 Minuten',
+    tooltip: 'Teamstärke ×1,00 · Frischeverlust -9 · Kartenrisiko ×1,00',
+  },
+  VOLLGAS: {
+    label: 'Vollgas',
+    desc: 'Hohe Zweikampfintensität, kostet mehr Frische',
+    tooltip: 'Teamstärke ×1,06 · Frischeverlust -13 · Kartenrisiko ×1,40',
+  },
+  BRUTAL: {
+    label: 'Brecheisen (120%)',
+    desc: 'Maximale Härte, hohes Gelb-Rot-Risiko',
+    tooltip: 'Teamstärke ×1,10 · Frischeverlust -17 · Kartenrisiko ×2,10',
+  },
+};
+
+export const SPECIAL_ABILITY_DESCRIPTIONS: Record<SpecialAbility, string> = {
+  Elfmetertöter: `Senkt die gegnerische Elfmeter-Trefferquote um ${(ABILITY_CONFIG.ELFMETERTOETER_SAVE_PENALTY * 100).toFixed(0)} % (Spiel & Elfmeterschießen).`,
+  Freistoßspezialist: 'Erhöht die direkte Freistoß-Torquote um +12 % (wirkt auch bei manueller Aufstellung).',
+  Kopfballungeheuer: 'Erhöht die Kopfball-Torquote bei Ecken und Flanken um +8 %.',
+  Flankengott: 'Erhöht Eckball-Chancen (+6 %) und Flanken-Abschlüsse im offenen Spiel (+2,5 %), auch bei manueller Aufstellung.',
+  Laufwunder: `Reduziert den Frischeverlust im Spiel um ${(ABILITY_CONFIG.LAUFWUNDER_FRESHNESS_REDUCTION * 100).toFixed(0)} %.`,
+  Joker: 'Starke Abschlusspräsenz und erhöhte Torgefahr im Strafraum.',
+  Abwehrchef: `Verleiht jedem Abwehr-Mitspieler auf dem Platz +${ABILITY_CONFIG.ABWEHRCHEF_DEFENSE_BONUS.toFixed(2)} Defensivstärke.`,
+  Knipser: 'Erhöhte Torgefahr im offenen Spiel (+2,5 %) und Bonus bei Strafstößen (+5 %).',
 };

@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Award, Check, RotateCcw, Upload, Volume2, VolumeX } from 'lucide-react';
+import { Award, BookOpen, Check, Play, RotateCcw, Sliders, Upload, Volume2, VolumeX } from 'lucide-react';
 import { processLogoUpload } from '../engine/imageUtils';
-import { Club, GameState } from '../types/game';
+import { AudioSettings, audioManager } from '../engine/sound';
+import { ChronicleEntryType, Club, GameState } from '../types/game';
 import { ClubCrest } from './ClubCrest';
 
 interface ClubPressViewProps {
@@ -31,11 +32,19 @@ export const ClubPressView: React.FC<ClubPressViewProps> = ({
   onUpdateClubDetails,
   onRenamePlayer,
 }) => {
-  const [subTab, setSubTab] = useState<'ARCHIVE' | 'EDITOR'>('EDITOR');
+  const [subTab, setSubTab] = useState<'EDITOR' | 'ARCHIVE' | 'AUDIO'>('EDITOR');
+  const [audioSettings, setAudioSettings] = useState<AudioSettings>(() => audioManager.getSettings());
+  const [chronicleFilter, setChronicleFilter] = useState<'ALL' | 'MILESTONE' | 'EVENT' | 'STADIUM_TROPHY'>('ALL');
   const [selectedClubId, setSelectedClubId] = useState<string>(state.userClubId);
   const [leagueFilter, setLeagueFilter] = useState<1 | 2>(
     state.clubs[state.userClubId]?.league === 2 ? 2 : 1
   );
+
+  useEffect(() => {
+    return audioManager.subscribe(() => {
+      setAudioSettings(audioManager.getSettings());
+    });
+  }, []);
 
   const selectedClub: Club = state.clubs[selectedClubId] ?? state.clubs[state.userClubId];
 
@@ -82,6 +91,29 @@ export const ClubPressView: React.FC<ClubPressViewProps> = ({
       .filter((p) => p.clubId === selectedClub.id)
       .sort((a, b) => posOrder.indexOf(a.position) - posOrder.indexOf(b.position) || b.strength - a.strength);
   }, [state.players, selectedClub.id]);
+
+  const filteredChronicle = useMemo(() => {
+    const entries = state.chronicle ?? [];
+    if (chronicleFilter === 'ALL') return entries;
+    if (chronicleFilter === 'MILESTONE') return entries.filter((e) => e.type === 'MILESTONE');
+    if (chronicleFilter === 'EVENT') return entries.filter((e) => e.type === 'EVENT');
+    return entries.filter((e) => e.type === 'STADIUM' || e.type === 'TROPHY' || e.type === 'TRANSFER');
+  }, [state.chronicle, chronicleFilter]);
+
+  const chronicleTypeLabel = (type: ChronicleEntryType) => {
+    switch (type) {
+      case 'MILESTONE':
+        return 'Meilenstein';
+      case 'EVENT':
+        return 'Ereignis';
+      case 'TROPHY':
+        return 'Titel & Saison';
+      case 'STADIUM':
+        return 'Stadion';
+      case 'TRANSFER':
+        return 'Transfer';
+    }
+  };
 
   const selectClubForEdit = (c: Club) => {
     setSelectedClubId(c.id);
@@ -168,24 +200,159 @@ export const ClubPressView: React.FC<ClubPressViewProps> = ({
             >
               Managerakte & Archiv
             </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('AUDIO')}
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                subTab === 'AUDIO' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Audio & Atmosphäre
+            </button>
           </div>
 
           <button
             type="button"
             onClick={onToggleAudio}
-            className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#131B24] border border-white/12 text-xs font-medium text-slate-200 hover:text-white transition-colors"
+            className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#131B24] border border-white/12 text-xs font-medium text-slate-200 hover:text-white transition-colors whitespace-nowrap shrink-0"
           >
-            {state.audioEnabled ? (
+            {!audioSettings.muted ? (
               <Volume2 className="w-4 h-4 text-emerald-400" />
             ) : (
               <VolumeX className="w-4 h-4 text-slate-500" />
             )}
-            Sounds: {state.audioEnabled ? 'An' : 'Aus'}
+            Audio: {!audioSettings.muted ? 'An' : 'Stumm'}
           </button>
         </div>
       </div>
 
-      {subTab === 'EDITOR' ? (
+      {subTab === 'AUDIO' ? (
+        <div className="bg-[#131B24] border border-white/10 rounded-xl p-6 space-y-6 max-w-3xl">
+          <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-white/10">
+            <div className="flex items-center gap-3">
+              <Sliders className="w-5 h-5 text-emerald-400 shrink-0" />
+              <div>
+                <h2 className="text-lg font-bold text-white">Audio & Stadionatmosphäre</h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Synthetisierte Web-Audio-Klangkulisse · Einstellungen werden lokal im Browser gespeichert
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onToggleAudio}
+                className={`flex items-center gap-2 px-3.5 py-2 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  audioSettings.muted
+                    ? 'bg-red-500/15 border-red-500/40 text-red-200'
+                    : 'bg-[#0B1117] border-white/12 text-slate-200 hover:text-white'
+                }`}
+              >
+                {audioSettings.muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
+                {audioSettings.muted ? 'Stummgeschaltet' : 'Stummschalten'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => audioManager.playTestSound()}
+                disabled={audioSettings.muted}
+                className="flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                <Play className="w-3.5 h-3.5" />
+                Sound testen
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+            {(
+              [
+                {
+                  key: 'masterVolume',
+                  label: 'Master-Lautstärke',
+                  desc: 'Gesamtpegel für Musik, Tribüne und Signale',
+                  value: audioSettings.masterVolume,
+                },
+                {
+                  key: 'musicVolume',
+                  label: 'Musik',
+                  desc: 'Menü-, Büro- und Spieltags-Intro-Synthesizer',
+                  value: audioSettings.musicVolume,
+                },
+                {
+                  key: 'crowdVolume',
+                  label: 'Stadion & Crowd',
+                  desc: 'Rauschen, Fangesänge, Trommeln und Pfiffe',
+                  value: audioSettings.crowdVolume,
+                },
+                {
+                  key: 'sfxVolume',
+                  label: 'Effekte (SFX)',
+                  desc: 'Schiedsrichterpfiff, Torgong, Durchsagen und UI-Klicks',
+                  value: audioSettings.sfxVolume,
+                },
+              ] as const
+            ).map((bus) => {
+              const pct = Math.round(bus.value * 100);
+              return (
+                <div
+                  key={bus.key}
+                  className="p-4 rounded-lg bg-[#0B1117]/75 border border-white/10 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-sm font-semibold text-white">{bus.label}</div>
+                      <div className="text-xs text-slate-400 mt-0.5">{bus.desc}</div>
+                    </div>
+                    <span className="text-sm font-mono tabular-nums font-bold text-emerald-400">
+                      {pct}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={pct}
+                    aria-label={bus.label}
+                    onChange={(e) =>
+                      audioManager.updateSettings({ [bus.key]: Number(e.target.value) / 100 })
+                    }
+                    className="w-full accent-emerald-500 cursor-pointer"
+                  />
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-white/10">
+            <div>
+              <div className="text-sm font-semibold text-white">Stadionatmosphäre aus</div>
+              <div className="text-xs text-slate-400 mt-0.5">
+                Deaktiviert laufendes Tribünenrauschen, Gesänge und Zuschauerreaktionen bei Erhalt der Pfiffe & Effekte
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={!audioSettings.crowdAtmosphereEnabled}
+              onClick={() =>
+                audioManager.updateSettings({
+                  crowdAtmosphereEnabled: !audioSettings.crowdAtmosphereEnabled,
+                })
+              }
+              className={`px-4 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+                !audioSettings.crowdAtmosphereEnabled
+                  ? 'bg-amber-500/20 border-amber-500/50 text-amber-200'
+                  : 'bg-[#0B1117] border-white/12 text-slate-300 hover:text-white'
+              }`}
+            >
+              {!audioSettings.crowdAtmosphereEnabled ? 'Stadionatmosphäre: Aus' : 'Stadionatmosphäre: An'}
+            </button>
+          </div>
+        </div>
+      ) : subTab === 'EDITOR' ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left: Club Selector */}
           <div className="lg:col-span-4 bg-[#131B24] border border-white/10 rounded-xl p-4 space-y-3">
@@ -586,6 +753,66 @@ export const ClubPressView: React.FC<ClubPressViewProps> = ({
                     ))}
                   </tbody>
                 </table>
+              </div>
+            )}
+          </div>
+          {/* Club Chronicle: Events & Milestones */}
+          <div className="bg-[#131B24] border border-white/10 rounded-xl p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/10">
+              <div className="flex items-center gap-2">
+                <BookOpen className="w-4 h-4 text-emerald-400" />
+                <h2 className="text-base font-semibold text-white">Vereinschronik: Events & Meilensteine</h2>
+              </div>
+              <div className="flex items-center gap-1 bg-[#0B1117] p-0.5 rounded-lg border border-white/10 text-xs">
+                {(
+                  [
+                    { id: 'ALL', label: 'Alle' },
+                    { id: 'MILESTONE', label: 'Meilensteine' },
+                    { id: 'EVENT', label: 'Ereignisse' },
+                    { id: 'STADIUM_TROPHY', label: 'Stadion & Titel' },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setChronicleFilter(tab.id)}
+                    className={`px-2.5 py-1 rounded font-medium transition-colors ${
+                      chronicleFilter === tab.id ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {filteredChronicle.length === 0 ? (
+              <div className="py-6 text-center text-xs text-slate-400">
+                Für diese Auswahl liegen noch keine Einträge in der Vereinschronik vor.
+              </div>
+            ) : (
+              <div className="space-y-2.5 max-h-[360px] overflow-y-auto pr-1">
+                {filteredChronicle.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="p-3.5 rounded-lg bg-[#0B1117]/75 border border-white/8 flex flex-col gap-1"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-emerald-400">{chronicleTypeLabel(entry.type)}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono tabular-nums">
+                          Saison {entry.season}, Woche {entry.week}
+                        </span>
+                      </div>
+                      {entry.impactSummary && (
+                        <span className="font-mono text-slate-300">{entry.impactSummary}</span>
+                      )}
+                    </div>
+                    <div className="text-sm font-semibold text-white">{entry.title}</div>
+                    <p className="text-xs text-slate-300 leading-relaxed">{entry.description}</p>
+                  </div>
+                ))}
               </div>
             )}
           </div>

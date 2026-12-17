@@ -1,6 +1,7 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FolderOpen, Play, Trash2, Upload } from 'lucide-react';
 import { CLUB_TEMPLATES, formatCompactEuro } from '../data/database';
+import { audioManager } from '../engine/sound';
 import { SaveSlotMeta, deleteSaveSlot, listSaveSlots, parseImportedGameJson } from '../engine/storage';
 import { GameState } from '../types/game';
 import { ClubCrest } from './ClubCrest';
@@ -23,6 +24,10 @@ export const StartMenu: React.FC<StartMenuProps> = ({
   const [slots, setSlots] = useState<SaveSlotMeta[]>(() => listSaveSlots());
   const [importError, setImportError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    audioManager.playMusic('MENU');
+  }, []);
 
   const filteredClubs = useMemo(
     () => CLUB_TEMPLATES.filter((c) => c.league === leagueFilter),

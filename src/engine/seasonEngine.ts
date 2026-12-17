@@ -1,3 +1,4 @@
+import { AI_REALISM_CONFIG } from '../data/balanceConfig';
 import {
   DEFAULT_TRAINING_SCHEDULE,
   buildSeasonCalendar,
@@ -8,9 +9,11 @@ import {
   generatePokalRound1,
   getPlayerFullName,
 } from '../data/database';
-import { Club, GameState, LeagueTableRow, MatchFixture, Player, SeasonHistoryEntry } from '../types/game';
+import { Club, GameState, LeagueTableRow, MatchFixture, Player, Position, SeasonHistoryEntry } from '../types/game';
+import { RNG, getRNG } from './rng';
 import { autoPickLineup } from './tactics';
-import { generateSponsorOffers, postFinance } from './weeklyEngine';
+import { enforceAiSquadLimits } from './transferEngine';
+import { appendChronicleEntry, generateSponsorOffers, postFinance } from './weeklyEngine';
 import { createInitialYouthAcademy, createYouthProspect } from './youthEngine';
 
 export function computeLeagueTable(
@@ -90,7 +93,7 @@ export function computeLeagueTable(
     });
 }
 
-export function advancePokalNextRound(state: GameState): GameState {
+export function advancePokalNextRound(state: GameState, rng: RNG = getRNG()): GameState {
   const currentRoundFixtures = state.pokalFixtures.filter((f) => f.round === state.pokalRound);
   if (currentRoundFixtures.some((f) => !f.played)) return state;
 
@@ -115,7 +118,7 @@ export function advancePokalNextRound(state: GameState): GameState {
   }
 
   const nextRound = state.pokalRound + 1;
-  const shuffled = [...winners].sort(() => Math.random() - 0.5);
+  const shuffled = rng.shuffle(winners);
   const nextFixtures: MatchFixture[] = [];
 
   for (let i = 0; i < shuffled.length; i += 2) {
@@ -203,7 +206,11 @@ export function getPokalRoundLabel(round: number): string {
   }
 }
 
-export function transitionToNextSeason(state: GameState, newClubIdOverride?: string): GameState {
+export function transitionToNextSeason(
+  state: GameState,
+  newClubIdOverride?: string,
+  rng: RNG = getRNG()
+): GameState {
   const tableL1 = computeLeagueTable(state.clubs, state.fixturesL1, 1);
   const tableL2 = computeLeagueTable(state.clubs, state.fixturesL2, 2);
 
@@ -283,21 +290,25 @@ export function transitionToNextSeason(state: GameState, newClubIdOverride?: str
     }
   }
 
-  // Age players, update strengths, reset season stats, handle retirements & contract expiries
+  // Age players, update strengths, marketValue & askingPrice, reset season stats, handle retirements & contract expiries
   const nextPlayers: Record<string, Player> = {};
   Object.values(state.players).forEach((p) => {
     const newAge = p.age + 1;
     // Retire players age >= 36
-    if (newAge >= 36 && Math.random() < 0.75) {
+    if (newAge >= 36 && rng.rand() < 0.75) {
       return;
     }
     let nextStr = p.strength;
-    if (newAge <= 23 && p.talent >= 3 && Math.random() < 0.45) {
+    if (newAge <= 23 && p.talent >= 3 && rng.rand() < 0.45) {
       nextStr = Math.min(12, nextStr + 1);
-    } else if (newAge >= 32 && Math.random() < 0.4) {
+    } else if (newAge >= 32 && rng.rand() < 0.4) {
       nextStr = Math.max(2, nextStr - 1);
     }
     const nextMv = calculateMarketValue(nextStr, newAge, p.talent, p.position);
+    const nextAskingPrice = Math.max(
+      50000,
+      Math.round((nextMv * (p.onTransferList ? 1.04 + rng.rand() * 0.1 : 1.06 + rng.rand() * 0.16)) / 10000) * 10000
+    );
     let nextClubId = p.clubId;
     let nextContractYears = p.contractYears - 1;
     if (nextContractYears <= 0) {
@@ -307,7 +318,7 @@ export function transitionToNextSeason(state: GameState, newClubIdOverride?: str
         nextContractYears = 1;
       } else {
         // AI auto-renews most players
-        nextContractYears = 2;
+        nextContractYears = rng.randInt(2, 3);
       }
     }
 
@@ -316,6 +327,7 @@ export function transitionToNextSeason(state: GameState, newClubIdOverride?: str
       age: newAge,
       strength: nextStr,
       marketValue: nextMv,
+      askingPrice: nextAskingPrice,
       salary: nextClubId === state.userClubId ? p.salary : calculateWeeklySalary(nextStr, nextMv),
       contractYears: nextContractYears,
       clubId: nextClubId,
@@ -335,16 +347,34 @@ export function transitionToNextSeason(state: GameState, newClubIdOverride?: str
     };
   });
 
-  // Refill squads that dropped below 19 players
+  // Replenish free agents pool for the new season
+  const currentFreeAgents = Object.values(nextPlayers).filter((p) => p.clubId === null);
+  const allPos: Position[] = ['TW', 'IV', 'LV', 'RV', 'DM', 'ZM', 'OM', 'LA', 'RA', 'ST'];
+  if (currentFreeAgents.length < AI_REALISM_CONFIG.MIN_FREE_AGENTS_POOL) {
+    const missing = AI_REALISM_CONFIG.MIN_FREE_AGENTS_POOL - currentFreeAgents.length;
+    for (let i = 0; i < missing; i++) {
+      const fa = generatePlayer(null, rng.pick(allPos), rng.rand() < 0.25 ? rng.randInt(7, 9) : rng.randInt(5, 7), rng.randInt(19, 31), rng);
+      fa.onTransferList = true;
+      nextPlayers[fa.id] = fa;
+    }
+  }
+
+  const activeUserClubId = newClubIdOverride ?? state.userClubId;
+
+  // Update club season goals and refresh user lineup if players retired/expired
   Object.values(nextClubs).forEach((club) => {
     if (club.isAmateur) return;
-    const clubPlayers = Object.values(nextPlayers).filter((p) => p.clubId === club.id);
-    while (clubPlayers.length < 19) {
-      const rookie = generatePlayer(club.id, clubPlayers.length % 5 === 0 ? 'TW' : 'ZM', club.league === 1 ? 6 : 5, 19);
-      nextPlayers[rookie.id] = rookie;
-      clubPlayers.push(rookie);
+    if (club.id === activeUserClubId) {
+      const userSquad = Object.values(nextPlayers).filter((p) => p.clubId === club.id);
+      const picked = autoPickLineup(userSquad, club.tactics.formation);
+      club.tactics = {
+        ...picked,
+        mentality: club.tactics.mentality,
+        effort: club.tactics.effort,
+        offsideTrap: club.tactics.offsideTrap,
+        pressing: club.tactics.pressing,
+      };
     }
-    club.tactics = autoPickLineup(clubPlayers, club.tactics.formation);
     // Update season goal realistically
     if (club.league === 1) {
       club.seasonGoal = club.reputation >= 84 ? 'Champions-Ränge (Top 4)' : club.reputation >= 75 ? 'Einstelliger Tabellenplatz' : 'Klassenerhalt';
@@ -355,7 +385,6 @@ export function transitionToNextSeason(state: GameState, newClubIdOverride?: str
     }
   });
 
-  const activeUserClubId = newClubIdOverride ?? state.userClubId;
   const activeUserClub = nextClubs[activeUserClubId];
 
   const isChampionL1 = tableL1[0]?.clubId === userClubBefore.id;
@@ -386,6 +415,70 @@ export function transitionToNextSeason(state: GameState, newClubIdOverride?: str
   const goalMet = userRankIdx + 1 <= userClubBefore.targetMinRank;
   const nextBoardConf = newClubIdOverride ? 75 : goalMet ? 82 : 62;
 
+  let nextChronicle = state.chronicle ?? [];
+  if (isChampionL1) {
+    nextChronicle = appendChronicleEntry(nextChronicle, {
+      id: `chr_champ_s${state.season}_${userClubBefore.id}`,
+      season: state.season,
+      week: 42,
+      type: 'TROPHY',
+      title: `Deutscher Meister (Saison ${state.season})!`,
+      description: `${userClubBefore.name} gewinnt die Meisterschaft der 1. Liga mit ${userRow?.points ?? 0} Punkten.`,
+      impactSummary: titleBonus > 0 ? 'Titelprämie aktiviert' : undefined,
+    });
+  }
+  if (isPokalWinner) {
+    nextChronicle = appendChronicleEntry(nextChronicle, {
+      id: `chr_pokal_s${state.season}_${userClubBefore.id}`,
+      season: state.season,
+      week: 42,
+      type: 'TROPHY',
+      title: `Vereinspokalsieger (Saison ${state.season})!`,
+      description: `${userClubBefore.name} holt den Pokal nach Berlin.`,
+      impactSummary: 'Titel in der Vereinsvitrine',
+    });
+  }
+  if (userClubBefore.league === 2 && nextClubs[userClubBefore.id]?.league === 1) {
+    nextChronicle = appendChronicleEntry(nextChronicle, {
+      id: `chr_promo_s${state.season}_${userClubBefore.id}`,
+      season: state.season,
+      week: 42,
+      type: 'MILESTONE',
+      title: `Aufstieg in die 1. Liga!`,
+      description: `${userClubBefore.name} schafft in Saison ${state.season} den Sprung ins Oberhaus.`,
+    });
+  }
+  if (newClubIdOverride && newClubIdOverride !== userClubBefore.id) {
+    nextChronicle = appendChronicleEntry(nextChronicle, {
+      id: `chr_move_s${nextSeason}_${activeUserClub.id}`,
+      season: nextSeason,
+      week: 1,
+      type: 'MILESTONE',
+      title: `Neuanfang bei ${activeUserClub.name}`,
+      description: `${state.manager.name} übernimmt zur Saison ${nextSeason} das Traineramt bei ${activeUserClub.name}.`,
+    });
+  }
+
+  const pokalFixtures = generatePokalRound1(nextClubs, nextSeason);
+  Object.values(nextClubs).forEach((c) => {
+    if (c.activeSanctions?.pokalBannedNextSeason) {
+      c.activeSanctions = {
+        ...c.activeSanctions,
+        pokalBannedNextSeason: false,
+      };
+      if (c.id === activeUserClubId) {
+        nextChronicle = appendChronicleEntry(nextChronicle, {
+          id: `chr_pokalban_s${nextSeason}_${c.id}`,
+          season: nextSeason,
+          week: 1,
+          type: 'SANCTION',
+          title: `DFB-Pokalausschluss verbüßt`,
+          description: `${c.name} nimmt in dieser Saison aufgrund der verhängten Verbandssperre nicht am DFB-Pokal teil.`,
+        });
+      }
+    }
+  });
+
   let nextState: GameState = {
     ...state,
     season: nextSeason,
@@ -397,7 +490,7 @@ export function transitionToNextSeason(state: GameState, newClubIdOverride?: str
     players: nextPlayers,
     fixturesL1: generateLeagueFixtures(l1Ids, 'LIGA1', nextSeason),
     fixturesL2: generateLeagueFixtures(l2Ids, 'LIGA2', nextSeason),
-    pokalFixtures: generatePokalRound1(nextClubs, nextSeason),
+    pokalFixtures,
     pokalRound: 1,
     pokalWinnerId: null,
     relegationFixtures: [],
@@ -420,6 +513,7 @@ export function transitionToNextSeason(state: GameState, newClubIdOverride?: str
       };
     })(),
     pendingEvent: null,
+    chronicle: nextChronicle,
     manager: {
       ...state.manager,
       boardConfidence: nextBoardConf,
@@ -430,7 +524,7 @@ export function transitionToNextSeason(state: GameState, newClubIdOverride?: str
         (state.pokalWinnerId === userClubBefore.id ? 1 : 0),
     },
     history: [historyEntry, ...state.history],
-    sponsorOffers: generateSponsorOffers(activeUserClub, nextSeason, 1),
+    sponsorOffers: generateSponsorOffers(activeUserClub, nextSeason, 1, rng),
     news: [
       {
         id: `news_s${nextSeason}_start`,
@@ -463,6 +557,9 @@ export function transitionToNextSeason(state: GameState, newClubIdOverride?: str
     amount: userTvMoney,
     label: `TV-Gelder ${activeUserClub.league}. Liga`,
   });
+
+  // Guarantee valid AI squad sizes (18-28) and positional coverage at season start
+  nextState = enforceAiSquadLimits(nextState, rng);
 
   return nextState;
 }

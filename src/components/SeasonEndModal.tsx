@@ -3,10 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Trophy, Award, XCircle, ArrowRight } from 'lucide-react';
 import { formatCompactEuro, getPlayerFullName } from '../data/database';
 import { computeLeagueTable } from '../engine/seasonEngine';
+import { audioManager } from '../engine/sound';
 import { GameState } from '../types/game';
 
 interface SeasonEndModalProps {
@@ -47,6 +48,20 @@ export const SeasonEndModal: React.FC<SeasonEndModalProps> = ({
       .filter((p) => p.clubId && state.clubs[p.clubId]?.league === userClub.league)
       .sort((a, b) => b.seasonGoals - a.seasonGoals)[0];
   }, [state.players, state.clubs, userClub.league]);
+
+  useEffect(() => {
+    const isChampion = (userClub.league === 1 && rank === 1) || state.pokalWinnerId === userClub.id;
+    const isRelegationOrDismissed =
+      isMidSeasonDismissal || state.manager.fired || (userClub.league === 1 && rank >= 16);
+
+    if (isChampion) {
+      audioManager.playMusic('SEASON_CHAMPION');
+    } else if (isRelegationOrDismissed) {
+      audioManager.playMusic('SEASON_RELEGATION');
+    } else {
+      audioManager.playMusic('SEASON_COMPLETE');
+    }
+  }, [userClub.league, userClub.id, rank, state.pokalWinnerId, isMidSeasonDismissal, state.manager.fired]);
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">

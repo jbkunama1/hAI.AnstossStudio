@@ -1,9 +1,15 @@
 import React, { useMemo } from 'react';
-import { ArrowRight, Calendar, Coins, ShieldAlert, TrendingUp, Users } from 'lucide-react';
+import { ArrowRight, Calendar, Coins, ShieldAlert, ShieldCheck, TrendingUp, Users } from 'lucide-react';
 import { formatCompactEuro, getPlayerName } from '../data/database';
 import { computeLeagueTable, getPokalRoundLabel } from '../engine/seasonEngine';
 import { calculateTeamRatings } from '../engine/tactics';
-import { DEBT_INSOLVENCY_THRESHOLD, DEBT_TRANSFER_BAN_THRESHOLD, DEBT_WARNING_THRESHOLD } from '../engine/weeklyEngine';
+import {
+  DEBT_INSOLVENCY_THRESHOLD,
+  DEBT_TRANSFER_BAN_THRESHOLD,
+  DEBT_WARNING_THRESHOLD,
+  calculateMatchIncidentRisk,
+  getNormalizedPeriphery,
+} from '../engine/weeklyEngine';
 import { GameState, StudioTab } from '../types/game';
 import { ClubCrest } from './ClubCrest';
 
@@ -74,6 +80,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const expiringContracts = clubPlayers.filter((p) => p.contractYears <= 1);
   const weeklyWages = clubPlayers.reduce((sum, p) => sum + p.salary, 0);
 
+  const periphery = getNormalizedPeriphery(userClub);
+  const nextIsHome = nextFixture ? nextFixture.homeClubId === userClub.id : true;
+  const nextIsKo = cal?.type === 'POKAL' || cal?.type === 'RELEGATION';
+  const securityRisk = calculateMatchIncidentRisk(userClub, nextIsHome, nextIsKo);
+  const activeSanctions = userClub.activeSanctions;
+  const hasActiveSanctions = Boolean(
+    activeSanctions &&
+      (activeSanctions.ghostMatchesRemaining > 0 ||
+        activeSanctions.partialClosureMatchesRemaining > 0 ||
+        activeSanctions.pokalBannedNextSeason)
+  );
+
   return (
     <div className="space-y-6">
       {/* Top Hero Split: Manager Desk + Next Fixture */}
@@ -115,6 +133,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <div>
                       <div className="text-xs text-slate-400">
                         {nextFixture.homeClubId === userClub.id ? 'Heimspiel' : 'Auswärtsspiel'}
+                        {cal?.isEvening && (
+                          <span className="text-amber-300"> · Abendspiel (Flutlicht)</span>
+                        )}
                       </div>
                       <div className="text-base font-semibold text-white">
                         {userClub.name} vs. {oppClub.name}
@@ -259,7 +280,65 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
               </div>
             </div>
+
+            <div className="pt-2.5 border-t border-white/8 flex items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 text-slate-400">
+                <ShieldCheck
+                  className={`w-4 h-4 shrink-0 ${
+                    securityRisk.riskLabel === 'Erhöht'
+                      ? 'text-red-400'
+                      : securityRisk.riskLabel === 'Mittel'
+                      ? 'text-amber-400'
+                      : 'text-emerald-400'
+                  }`}
+                />
+                <span>
+                  Sicherheitslage:{' '}
+                  <span
+                    className={`font-semibold ${
+                      securityRisk.riskLabel === 'Erhöht'
+                        ? 'text-red-300'
+                        : securityRisk.riskLabel === 'Mittel'
+                        ? 'text-amber-300'
+                        : 'text-emerald-300'
+                    }`}
+                  >
+                    {securityRisk.riskLabel}
+                  </span>{' '}
+                  <span className="text-slate-500">· Ordner Stufe {periphery.security}/3</span>
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('FINANCES')}
+                className="text-emerald-400 hover:underline whitespace-nowrap"
+              >
+                Verband
+              </button>
+            </div>
           </div>
+
+          {hasActiveSanctions && activeSanctions && (
+            <div className="p-3 rounded-lg bg-red-500/15 border border-red-500/40 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs text-red-200">
+                <ShieldAlert className="w-4 h-4 text-red-400 shrink-0" />
+                <span>
+                  {activeSanctions.ghostMatchesRemaining > 0
+                    ? `Geisterspiel-Strafe: ${activeSanctions.ghostMatchesRemaining} Heimspiel(e)`
+                    : activeSanctions.partialClosureMatchesRemaining > 0
+                    ? `Teilausschluss (-35%): ${activeSanctions.partialClosureMatchesRemaining} Heimspiel(e)`
+                    : 'DFB-Pokal-Ausschluss für nächste Saison aktiv'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('FINANCES')}
+                className="text-xs font-semibold text-red-300 hover:text-red-200 whitespace-nowrap"
+              >
+                Details
+              </button>
+            </div>
+          )}
 
           {ratings.incompleteSlots > 0 && (
             <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-3">

@@ -13,6 +13,7 @@ import {
   WeeklySchedule,
 } from '../types/game';
 import { autoPickLineup } from '../engine/tactics';
+import { RNG, getRNG } from '../engine/rng';
 
 interface ClubTemplate {
   id: string;
@@ -679,6 +680,10 @@ const AMATEUR_CLUB_NAMES: Array<{ name: string; shortName: string; city: string;
   { name: 'Kickers Mainspitze', shortName: 'KMS', city: 'Offenbach', color: '#DC2626' },
   { name: 'Viktoria Rheingold', shortName: 'VRG', city: 'Koblenz', color: '#D97706' },
   { name: 'TSV Rübezahl', shortName: 'TSR2', city: 'Görlitz', color: '#2563EB' },
+  { name: 'FV Ostsee-Welle', shortName: 'FOW', city: 'Stralsund', color: '#0284C7' },
+  { name: 'SV Vulkan Eifel', shortName: 'SVE', city: 'Daun', color: '#B91C1C' },
+  { name: 'VfB Werra-Tal', shortName: 'VWT', city: 'Eschwege', color: '#15803D' },
+  { name: 'SC Altmühltal', shortName: 'SCA', city: 'Eichstätt', color: '#7C3AED' },
 ];
 
 export const SPONSOR_POOL: Omit<SponsorDeal, 'weeksRemaining'>[] = [
@@ -781,6 +786,7 @@ export const WEEKLY_EVENTS_POOL: WeeklyEvent[] = [
     title: 'Der Sponsor will mittrainieren',
     description:
       'Der Vorstandsvorsitzende Ihres Hauptsponsors steht plötzlich in blitzblanken Neon-Schuhen auf dem Trainingsplatz und möchte beim Trainingsspiel im Sturm mitkicken.',
+    conditions: { minWeek: 2 },
     options: [
       {
         label: 'Mitspielen lassen & freundlich anfeuern',
@@ -809,10 +815,11 @@ export const WEEKLY_EVENTS_POOL: WeeklyEvent[] = [
     title: 'Schatzfund im Fünfmeterraum',
     description:
       'Platzwart Kasuppke stößt beim Vertikutieren auf eine alte verzierte Vase. Ein Lokalhistoriker schätzt den Fund auf ein mittelalterliches Relikt.',
+    conditions: { minWeek: 3, minTurfCondition: 35 },
     options: [
       {
         label: 'An das Stadtmuseum versteigern',
-        hint: '+85.000 € Vereinskasse & +4 Fanbeliebtheit',
+        hint: '+85.000 € Vereinskasse & +4 Fanbeliebtheit, -5 Rasen',
         effects: {
           balance: 85000,
           fanPopularity: 4,
@@ -836,10 +843,11 @@ export const WEEKLY_EVENTS_POOL: WeeklyEvent[] = [
     title: 'Pressekonferenz: „Zu wenig Spektakel!“',
     description:
       'Ein Boulevard-Reporter wirft Ihnen in der wöchentlichen PK vor, Ihr System sei „zu verkopft und bremse den Instinktfußball“.',
+    conditions: { minWeek: 2 },
     options: [
       {
         label: '„Am Ende zählt die Tabelle, nicht Ihr Notizblock.“',
-        hint: '+4 Vorstandsvertrauen, -2 Fanbeliebtheit',
+        hint: '+4 Vorstandsvertrauen, -2 Fanbeliebtheit, +2 Moral',
         effects: {
           boardConfidence: 4,
           fanPopularity: -2,
@@ -849,7 +857,7 @@ export const WEEKLY_EVENTS_POOL: WeeklyEvent[] = [
       },
       {
         label: '„Wir versprechen den Fans mutigen Offensivfußball!“',
-        hint: '+5 Fanbeliebtheit, +3 Moral, aber Druck auf das nächste Spiel',
+        hint: '+5 Fanbeliebtheit, +3 Moral, -1 Vorstandsvertrauen',
         effects: {
           fanPopularity: 5,
           morale: 3,
@@ -874,6 +882,7 @@ export const WEEKLY_EVENTS_POOL: WeeklyEvent[] = [
     title: 'Spontaner Mannschaftsabend',
     description:
       'Ihr Kapitän fragt am Donnerstagabend an, ob die Mannschaft nach dem Training geschlossen ins Schnitzelhaus gehen darf.',
+    conditions: { minWeek: 2, minMorale: 35 },
     options: [
       {
         label: 'Genehmigen und die Rechnung auf den Verein nehmen',
@@ -902,6 +911,7 @@ export const WEEKLY_EVENTS_POOL: WeeklyEvent[] = [
     title: 'Spielerberater fordert „Wertschätzung“',
     description:
       'Ein umtriebiger Spielerberater taucht im Büro auf und behauptet, ein Stammspieler habe wegen eines fehlenden Parkplatzes direkt vor dem Kabinentrakt „mentale Blockaden“.',
+    conditions: { minWeek: 2 },
     options: [
       {
         label: 'VIP-Parkplatz und Präsentkorb spendieren',
@@ -929,10 +939,11 @@ export const WEEKLY_EVENTS_POOL: WeeklyEvent[] = [
     title: 'U19-Talent glänzt beim Abschlusstraining',
     description:
       'Bei einem Trainingsspiel vernascht ein A-Jugendlicher gleich dreimal Ihren Routinier. Die Co-Trainer sind begeistert.',
+    conditions: { minWeek: 2 },
     options: [
       {
         label: 'Sondertraining mit den Profis ansetzen',
-        hint: '+4 Moral, +2 Kondition',
+        hint: '+4 Moral, +2 Kondition, +2 Fanbeliebtheit',
         effects: {
           morale: 4,
           stamina: 2,
@@ -957,10 +968,11 @@ export const WEEKLY_EVENTS_POOL: WeeklyEvent[] = [
     title: 'Maulwurf-Alarm auf Platz 1',
     description:
       'Eine besonders hartnäckige Maulwurffamilie hat den Trainingsplatz in eine Hügellandschaft verwandelt. Das Risiko umzuknicken steigt.',
+    conditions: { minTurfCondition: 30 },
     options: [
       {
         label: 'Spezialfirma zur Umsiedlung beauftragen',
-        hint: '-22.000 € Kasse, +12 Rasenzustand',
+        hint: '-22.000 € Kasse, +12 Rasenzustand, +2 Fanbeliebtheit',
         effects: {
           balance: -22000,
           turfCondition: 12,
@@ -970,7 +982,7 @@ export const WEEKLY_EVENTS_POOL: WeeklyEvent[] = [
       },
       {
         label: 'Einfach drübertrainieren – „Fördert die Ballkontrolle!“',
-        hint: 'Sparen, aber Risiko einer leichten Trainingsverletzung',
+        hint: '-8 Rasenzustand, Verletzungsrisiko im Kader',
         effects: {
           turfCondition: -8,
           injureRandomPlayer: true,
@@ -985,10 +997,11 @@ export const WEEKLY_EVENTS_POOL: WeeklyEvent[] = [
     title: 'Anfrage für Kabinen-Dokumentation',
     description:
       'Ein Sportsender bietet eine ordentliche Gage an, wenn ein Kamerateam eine Woche lang jede Taktikbesprechung begleiten darf.',
+    conditions: { minWeek: 4 },
     options: [
       {
         label: 'Kameras reinlassen – Geld regiert die Welt',
-        hint: '+160.000 € Kasse, -3 Moral wegen Unruhe',
+        hint: '+160.000 € Kasse, -3 Moral, +4 Fanbeliebtheit',
         effects: {
           balance: 160000,
           morale: -3,
@@ -1013,6 +1026,7 @@ export const WEEKLY_EVENTS_POOL: WeeklyEvent[] = [
     title: 'Besuch beim ältesten Fanclub',
     description:
       'Der Fanclub „Treue Elf“ feiert 25-jähriges Bestehen und lädt Sie samt zweier Stammspieler zum Grillabend ein.',
+    conditions: { minWeek: 3 },
     options: [
       {
         label: 'Selbst erscheinen & signierte Trikots mitbringen',
@@ -1041,10 +1055,11 @@ export const WEEKLY_EVENTS_POOL: WeeklyEvent[] = [
     title: 'Neuer Fitness-Trend: Eisbäder & Rote-Bete-Shots',
     description:
       'Ihr Athletiktrainer möchte die gesamte Mannschaft auf ein neuartiges Regenerationsprogramm umstellen.',
+    conditions: { minWeek: 2 },
     options: [
       {
         label: 'Programm komplett finanzieren',
-        hint: '-18.000 € Kasse, +8 Frische für den gesamten Kader',
+        hint: '-18.000 € Kasse, +8 Frische, +2 Kondition',
         effects: {
           balance: -18000,
           freshness: 8,
@@ -1054,8 +1069,9 @@ export const WEEKLY_EVENTS_POOL: WeeklyEvent[] = [
       },
       {
         label: 'Beim klassischen Auslaufen bleiben',
-        hint: 'Keine Kosten, keine Änderung',
+        hint: 'Keine Kosten, +1 Moral',
         effects: {
+          morale: 1,
           responseText: 'Bewährte Methoden bleiben im Einsatz. Das Budget dankt es.',
         },
       },
@@ -1067,6 +1083,7 @@ export const WEEKLY_EVENTS_POOL: WeeklyEvent[] = [
     title: 'Qualitätskontrolle bei der Stadionwurst',
     description:
       'In Fanforen kursieren Beschwerden, die Halbzeit-Bratwurst sei zuletzt „eher lauwarm“ gewesen.',
+    conditions: { minWeek: 3 },
     options: [
       {
         label: 'Neuen Caterer mit Qualitätsgarantie verpflichten',
@@ -1079,7 +1096,7 @@ export const WEEKLY_EVENTS_POOL: WeeklyEvent[] = [
       },
       {
         label: 'Preise leicht senken & auf Besserung hoffen',
-        hint: '+2 Fanbeliebtheit, -5.000 €',
+        hint: '-5.000 € Ausgleich, +2 Fanbeliebtheit',
         effects: {
           balance: -5000,
           fanPopularity: 2,
@@ -1094,6 +1111,7 @@ export const WEEKLY_EVENTS_POOL: WeeklyEvent[] = [
     title: 'Spontaner Anruf vom Präsidenten',
     description:
       'Der Vereinspräsident möchte beim Mittagessen über die langfristige sportliche Ausrichtung sprechen und fragt nach Ihrer Einschätzung.',
+    conditions: { minWeek: 4 },
     options: [
       {
         label: 'Jugendförderung und wirtschaftliche Vernunft betonen',
@@ -1105,11 +1123,439 @@ export const WEEKLY_EVENTS_POOL: WeeklyEvent[] = [
       },
       {
         label: 'Mutig Investitionen für den Kader einfordern',
-        hint: '+150.000 € Sondermittel, aber -3 Vorstandsvertrauen bei Misserfolg',
+        hint: '+150.000 € Sondermittel, -3 Vorstandsvertrauen',
         effects: {
           balance: 150000,
           boardConfidence: -3,
           responseText: 'Der Präsident gibt murrend etwas Geld frei, erwartet dafür nun aber prompte Ergebnisse.',
+        },
+      },
+    ],
+  },
+  {
+    id: 'ev_pk_abstiegsangst',
+    category: 'PRESSE',
+    title: 'Pressekonferenz: „Droht der Absturz in den Tabellenkeller?“',
+    description:
+      'Nach dem Blick auf die Tabelle wird die Tonlage im Presseraum rauer. Ein Journalist fragt direkt, ob die Mannschaft dem Druck im unteren Tabellendrittel gewachsen ist.',
+    conditions: { minRank: 13, minWeek: 5 },
+    options: [
+      {
+        label: '„Wir stellen uns dem Kampf – Schulterschluss mit den Fans!“',
+        hint: '+5 Fanbeliebtheit, +4 Moral, -2 Vorstandsvertrauen',
+        effects: {
+          fanPopularity: 5,
+          morale: 4,
+          boardConfidence: -2,
+          responseText: 'Ihre kämpferische Rede elektrisiert die Kurve, doch im Vorstand wird die defensive Tabellensituation kritisch beäugt.',
+        },
+      },
+      {
+        label: '„Ruhe bewahren, intern analysieren, Punkte sammeln.“',
+        hint: '+4 Vorstandsvertrauen, -2 Fanbeliebtheit',
+        effects: {
+          boardConfidence: 4,
+          fanPopularity: -2,
+          responseText: 'Der Aufsichtsrat begrüßt die Sachlichkeit, einige Fans wünschen sich aber mehr Leidenschaft.',
+        },
+      },
+      {
+        label: 'Sich schützend vor den Kader stellen & Kritik abfangen',
+        hint: '+6 Moral, +2 Fanbeliebtheit, -3 Vorstandsvertrauen',
+        effects: {
+          morale: 6,
+          fanPopularity: 2,
+          boardConfidence: -3,
+          responseText: 'Die Kabine dankt Ihnen die Rückendeckung geschlossen – auf dem Platz will man es Ihnen zurückzahlen.',
+        },
+      },
+    ],
+  },
+  {
+    id: 'ev_pk_titelkampf',
+    category: 'PRESSE',
+    title: 'Pressekonferenz: „Reif für ganz oben?“',
+    description:
+      'Aufgrund der starken Tabellenposition drängen die Medien auf eine Kampfansage an die Konkurrenz an der Tabellenspitze.',
+    conditions: { maxRank: 4, minWeek: 6 },
+    options: [
+      {
+        label: 'Selbstbewusst die Spitzenplätze als Ziel ausrufen',
+        hint: '+6 Fanbeliebtheit, +3 Moral, -2 Vorstandsvertrauen bei hohem Anspruch',
+        effects: {
+          fanPopularity: 6,
+          morale: 3,
+          boardConfidence: -2,
+          responseText: 'Die Schlagzeilen sind Ihnen sicher – die Stadt träumt bereits vom ganz großen Wurf.',
+        },
+      },
+      {
+        label: 'Bescheiden bleiben: „Wir denken nur von Spiel zu Spiel.“',
+        hint: '+5 Vorstandsvertrauen, +1 Frische',
+        effects: {
+          boardConfidence: 5,
+          freshness: 1,
+          responseText: 'Professionelle Erdung: Der Vorstand lobt das ruhige Arbeiten ohne Abheben.',
+        },
+      },
+    ],
+  },
+  {
+    id: 'ev_pk_taktikdebatte',
+    category: 'PRESSE',
+    title: 'Pressekonferenz: Debatte um Spielphilosophie',
+    description:
+      'Auf der PK hakt ein Taktik-Blogger nach, warum bestimmte Automatismen noch nicht greifen und ob Sie personell umbauen wollen.',
+    conditions: { minWeek: 2 },
+    options: [
+      {
+        label: 'Transparent erklären & den Spielplan verteidigen',
+        hint: '+3 Moral, +3 Vorstandsvertrauen',
+        effects: {
+          morale: 3,
+          boardConfidence: 3,
+          responseText: 'Die klare Linie überzeugt Fachpresse und Mannschaft gleichermaßen.',
+        },
+      },
+      {
+        label: 'Mehr Konkurrenzkampf ankündigen: „Jeder muss liefern!“',
+        hint: '+2 Kondition, -3 Moral, +2 Vorstandsvertrauen',
+        effects: {
+          stamina: 2,
+          morale: -3,
+          boardConfidence: 2,
+          responseText: 'Einige Reservisten wittern Morgenluft, bei etablierten Kräften sorgt die Ansage für Stirnrunzeln.',
+        },
+      },
+      {
+        label: 'Mit den Fans im Herzen: „Spektakel statt Schablonen!“',
+        hint: '+5 Fanbeliebtheit, +2 Moral, -2 Vorstandsvertrauen',
+        effects: {
+          fanPopularity: 5,
+          morale: 2,
+          boardConfidence: -2,
+          responseText: 'Ein klares Bekenntnis zum Offensivgeist – die Ränge honorieren den Mut.',
+        },
+      },
+    ],
+  },
+  {
+    id: 'ev_pk_schiedsrichter',
+    category: 'PRESSE',
+    title: 'Pressekonferenz: Diskussion um Schiedsrichter-Linie',
+    description:
+      'Nach strittigen Entscheidungen der letzten Wochen wollen die Reporter ein klares Statement zur Schiedsrichterleistung.',
+    conditions: { minWeek: 3 },
+    options: [
+      {
+        label: 'Deutliche Worte finden („Das war klar benachteiligend!“)',
+        hint: '-15.000 € Verbandsstrafe, +5 Fanbeliebtheit, +3 Moral',
+        effects: {
+          balance: -15000,
+          fanPopularity: 5,
+          morale: 3,
+          responseText: 'Die Fans feiern Ihren Klartext, doch der Verband bittet prompt mit 15.000 € zur Kasse.',
+        },
+      },
+      {
+        label: 'Diplomatisch abmoderieren („Fehler passieren auf beiden Seiten“)',
+        hint: '+4 Vorstandsvertrauen, -1 Fanbeliebtheit',
+        effects: {
+          boardConfidence: 4,
+          fanPopularity: -1,
+          responseText: 'Souverän und ohne Geldstrafe – der Vorstand schätzt Ihre Besonnenheit.',
+        },
+      },
+    ],
+  },
+  {
+    id: 'ev_wetter_starkregen',
+    category: 'KURIOSE',
+    title: 'Wetter-Alarm: Sintflutartiger Dauerregen',
+    description:
+      'Seit 48 Stunden schüttet es unaufhörlich über dem Stadiongelände. Auf dem Platz bilden sich tiefe Pfützen.',
+    conditions: { minWeek: 2, minTurfCondition: 35 },
+    options: [
+      {
+        label: 'Mobile Absauganlagen & Drainageteam anfordern',
+        hint: '-28.000 € Kasse, +4 Rasenzustand',
+        effects: {
+          balance: -28000,
+          turfCondition: 4,
+          responseText: 'Die Pumpen laufen die ganze Nacht durch – das Geläuf übersteht das Unwetter unbeschadet.',
+        },
+      },
+      {
+        label: 'Training in die Halle verlegen & Regen abwarten',
+        hint: 'Keine Kosten, -14 Rasenzustand, +2 Frische',
+        effects: {
+          turfCondition: -14,
+          freshness: 2,
+          responseText: 'Die Spieler bleiben trocken, aber der Hauptplatz hat sichtlich unter dem Wasser gelitten.',
+        },
+      },
+    ],
+  },
+  {
+    id: 'ev_wetter_frost',
+    category: 'KURIOSE',
+    title: 'Wetter-Umschwung: Nächtlicher Bodenfrost',
+    description:
+      'Eine unerwartete Kältewelle lässt die Rasennarbe anfrieren. Der Platzwart meldet harte, unebene Stellen auf beiden Flügeln.',
+    conditions: { minWeek: 10, minTurfCondition: 35 },
+    options: [
+      {
+        label: 'Abdeckplanen & Spezialheizgebläse mieten',
+        hint: '-35.000 € Kasse, nur -2 Rasenzustand',
+        effects: {
+          balance: -35000,
+          turfCondition: -2,
+          boardConfidence: 1,
+          responseText: 'Der Kraftakt des Greenkeeper-Teams rettet die Bespielbarkeit des Rasens.',
+        },
+      },
+      {
+        label: 'Kosten sparen & auf Tauwetter hoffen',
+        hint: 'Keine Kosten, -16 Rasenzustand, Verletzungsrisiko',
+        effects: {
+          turfCondition: -16,
+          injureRandomPlayer: true,
+          responseText: 'Auf dem brettharten Untergrund zieht sich ein Spieler beim Sprintprompt eine Zerrung zu.',
+        },
+      },
+    ],
+  },
+  {
+    id: 'ev_wetter_hitzewelle',
+    category: 'KURIOSE',
+    title: 'Wetter-Extrem: Hitzewelle trocknet Rasen aus',
+    description:
+      'Praller Sonnenschein und 34 Grad setzen dem Stadionrasen schwer zu. Ohne Zusatzbewässerung droht ein holpriger Acker.',
+    conditions: { minTurfCondition: 40 },
+    options: [
+      {
+        label: 'Intensive Bewässerung & Rasendünger aktivieren',
+        hint: '-16.000 € Kasse, +6 Rasenzustand, +3 Frische',
+        effects: {
+          balance: -16000,
+          turfCondition: 6,
+          freshness: 3,
+          responseText: 'Sattgrün und kühlende Trinkpausen – perfekte Bedingungen trotz Sommerhitze.',
+        },
+      },
+      {
+        label: 'Wasserkosten einsparen',
+        hint: '-10 Rasenzustand, -4 Frische',
+        effects: {
+          turfCondition: -10,
+          freshness: -4,
+          responseText: 'Der Staub wirbelt über den Strafraum, und die Spieler wirken nach der Einheit ausgelaugt.',
+        },
+      },
+    ],
+  },
+  {
+    id: 'ev_finanzen_sparpaket',
+    category: 'FINANZEN',
+    title: 'Kassenwart schlägt Alarm wegen Liquidität',
+    description:
+      'Angesichts des knappen Kontostands bittet die Finanzabteilung um kurzfristige Entlastung oder kreative Zusatzeinnahmen.',
+    conditions: { maxBalance: 400000, minWeek: 2 },
+    options: [
+      {
+        label: 'VIP-Hospitality-Paket für Sponsoren vermarkten',
+        hint: '+110.000 € Einnahme, -3 Fanbeliebtheit',
+        effects: {
+          balance: 110000,
+          fanPopularity: -3,
+          boardConfidence: 3,
+          responseText: 'Lokale Unternehmen greifen zu – das Konto atmet auf, auch wenn auf den Rängen über „Eventpublikum“ gemurrt wird.',
+        },
+      },
+      {
+        label: 'Reise- und Hotelkosten der Auswärtsfahrten deckeln',
+        hint: '+65.000 € Ersparnis, -3 Moral, +3 Vorstandsvertrauen',
+        effects: {
+          balance: 65000,
+          morale: -3,
+          boardConfidence: 3,
+          responseText: 'Statt Luxushotel gibt es nun den Mannschaftsbus am Spieltag – wirtschaftlich vernünftig.',
+        },
+      },
+    ],
+  },
+  {
+    id: 'ev_finanzen_ueberschuss',
+    category: 'FINANZEN',
+    title: 'Volle Kassen wecken Erwartungen',
+    description:
+      'Ein Wirtschaftsmagazin hebt die komfortable Finanzlage Ihres Clubs hervor. Fans hoffen auf eine Geste, der Vorstand auf Disziplin.',
+    conditions: { minBalance: 4000000, minWeek: 4 },
+    options: [
+      {
+        label: 'Freibier & Fan-Aktion beim nächsten Heimspiel spendieren',
+        hint: '-35.000 € Kasse, +8 Fanbeliebtheit, +3 Moral',
+        effects: {
+          balance: -35000,
+          fanPopularity: 8,
+          morale: 3,
+          responseText: 'Großartige Geste! Im Stadion herrscht schon vor dem Anpfiff Volksfeststimmung.',
+        },
+      },
+      {
+        label: 'Rücklagen für künftige Transfers zusammenhalten',
+        hint: '+5 Vorstandsvertrauen, -1 Fanbeliebtheit',
+        effects: {
+          boardConfidence: 5,
+          fanPopularity: -1,
+          responseText: 'Der Aufsichtsrat lobt Ihre hanseatische Kaufmannsmentalität.',
+        },
+      },
+    ],
+  },
+  {
+    id: 'ev_vorstand_vertrauensfrage',
+    category: 'VORSTAND',
+    title: 'Krisengipfel im Sitzungszimmer',
+    description:
+      'Das Vorstandsvertrauen ist spürbar gesunken. Die Clubführung erwartet heute einen überzeugenden Plan für die Trendwende.',
+    conditions: { maxBoardConfidence: 52, minWeek: 5 },
+    options: [
+      {
+        label: 'Detailanalyse vorlegen & taktische Korrekturen zusagen',
+        hint: '+6 Vorstandsvertrauen, +2 Moral',
+        effects: {
+          boardConfidence: 6,
+          morale: 2,
+          responseText: 'Ihre fundierte Aufarbeitung beruhigt die Gremien – Sie erhalten frischen Kredit.',
+        },
+      },
+      {
+        label: 'Erfolgsprämie für den Kader ausloben',
+        hint: '-45.000 € Kasse, +7 Moral, +4 Vorstandsvertrauen',
+        effects: {
+          balance: -45000,
+          morale: 7,
+          boardConfidence: 4,
+          responseText: 'Die Mannschaft reagiert hochmotiviert auf den zusätzlichen Anreiz.',
+        },
+      },
+    ],
+  },
+  {
+    id: 'ev_team_kapitaensrat',
+    category: 'TEAM',
+    title: 'Mannschaftsrat bittet um Gespräch',
+    description:
+      'Nach intensiven Trainingswochen klopft der Mannschaftsrat an Ihre Tür und schlägt vor, den Schwerpunkt stärker auf Regeneration zu legen.',
+    conditions: { minWeek: 4 },
+    options: [
+      {
+        label: 'Zusätzliche Pause gewähren & Intensität drosseln',
+        hint: '+6 Frische, +4 Moral, -2 Kondition',
+        effects: {
+          freshness: 6,
+          morale: 4,
+          stamina: -2,
+          responseText: 'Die Spieler nehmen das Vertrauen dankbar an und wirken auf dem Platz wieder spritziger.',
+        },
+      },
+      {
+        label: 'Trainingsplan hart durchziehen',
+        hint: '+3 Kondition, -3 Moral, +2 Vorstandsvertrauen',
+        effects: {
+          stamina: 3,
+          morale: -3,
+          boardConfidence: 2,
+          responseText: 'Murrend ziehen die Profis ihre Sprints durch – die Grundlagenausdauer steigt.',
+        },
+      },
+    ],
+  },
+  {
+    id: 'ev_vorstand_autogrammstunde',
+    category: 'VORSTAND',
+    title: 'Großer Familientag im Einkaufszentrum',
+    description:
+      'Die Marketingabteilung organisiert ein großes Fan-Event in der Innenstadt und bittet um aktive Teilnahme des Lizenzspielerkaders.',
+    conditions: { minWeek: 2 },
+    options: [
+      {
+        label: 'Mit dem gesamten Kader anrücken',
+        hint: '+40.000 € Merchandising-Erlös, +6 Fanbeliebtheit, -3 Frische',
+        effects: {
+          balance: 40000,
+          fanPopularity: 6,
+          freshness: -3,
+          responseText: 'Hunderte Kinder holen sich Autogramme – ein voller Erfolg für Image und Kasse.',
+        },
+      },
+      {
+        label: 'Kleine Delegation aus Ersatzspielern schicken',
+        hint: '+15.000 € Erlös, +2 Fanbeliebtheit',
+        effects: {
+          balance: 15000,
+          fanPopularity: 2,
+          responseText: 'Die Stammelf regeneriert weiter, während die Nachwuchsspieler sympathisch Werbung machen.',
+        },
+      },
+    ],
+  },
+  {
+    id: 'ev_presse_geruecht',
+    category: 'PRESSE',
+    title: 'Pressekonferenz: Abwerbe-Gerücht um Leistungsträger',
+    description:
+      'Die Lokalzeitung spekuliert auf Seite 1 über ein angebliches Interesse eines Rivalen an einem Ihrer besten Spieler.',
+    conditions: { minWeek: 3 },
+    options: [
+      {
+        label: 'Gerücht kategorisch dementieren („Unverkäuflich!“)',
+        hint: '+3 Vorstandsvertrauen, +4 Moral, +2 Fanbeliebtheit',
+        effects: {
+          boardConfidence: 3,
+          morale: 4,
+          fanPopularity: 2,
+          responseText: 'Klares Signal in die Kabine und auf die Tribüne: Der Stamm bleibt zusammen.',
+        },
+      },
+      {
+        label: 'Marktwert-Poker betreiben („Jeder hat seinen Preis“)',
+        hint: '+25.000 € Sponsoring-Aufmerksamkeit, -2 Moral, -2 Fanbeliebtheit',
+        effects: {
+          balance: 25000,
+          morale: -2,
+          fanPopularity: -2,
+          responseText: 'Die kühle Kalkulation sorgt für Aufmerksamkeit, verunsichert aber Teile der Anhängerschaft.',
+        },
+      },
+    ],
+  },
+  {
+    id: 'ev_team_standardspecial',
+    category: 'TEAM',
+    title: 'Club-Ikone bietet Standard-Spezialtraining an',
+    description:
+      'Ein ehemaliger Freistoß-Spezialist Ihres Vereins schaut beim Training vorbei und bietet an, eine Sondereinheit für ruhende Bälle zu leiten.',
+    conditions: { minWeek: 2 },
+    options: [
+      {
+        label: 'Trainer-Legende für eine Einheit engagieren',
+        hint: '-24.000 € Honorar, +5 Moral, +2 Kondition, +3 Fanbeliebtheit',
+        effects: {
+          balance: -24000,
+          morale: 5,
+          stamina: 2,
+          fanPopularity: 3,
+          responseText: 'Die Kniffe aus den Neunzigern sitzen noch! Die Spieler saugen jeden Tipp begierig auf.',
+        },
+      },
+      {
+        label: 'Freundlich Kaffee trinken, aber regulär trainieren',
+        hint: '+2 Vorstandsvertrauen',
+        effects: {
+          boardConfidence: 2,
+          responseText: 'Sympathisches Wiedersehen am Spielfeldrand ohne Zusatzkosten.',
         },
       },
     ],
@@ -1181,7 +1627,7 @@ export function calculateWeeklySalary(strength: number, marketValue: number): nu
   return Math.max(2500, base);
 }
 
-function getSecondaryPosition(pos: Position): Position | undefined {
+function getSecondaryPosition(pos: Position, rng: RNG = getRNG()): Position | undefined {
   const map: Partial<Record<Position, Position>> = {
     IV: 'DM',
     LV: 'LA',
@@ -1193,54 +1639,55 @@ function getSecondaryPosition(pos: Position): Position | undefined {
     RA: 'ST',
     ST: 'OM',
   };
-  return Math.random() < 0.55 ? map[pos] : undefined;
+  return rng.rand() < 0.55 ? map[pos] : undefined;
 }
 
-function pickSpecialAbility(pos: Position): SpecialAbility | null {
-  if (Math.random() > 0.34) return null;
+function pickSpecialAbility(pos: Position, rng: RNG = getRNG()): SpecialAbility | null {
+  if (rng.rand() > 0.34) return null;
   if (pos === 'TW') return 'Elfmetertöter';
-  if (pos === 'IV') return Math.random() < 0.65 ? 'Abwehrchef' : 'Kopfballungeheuer';
-  if (pos === 'LV' || pos === 'RV' || pos === 'LA' || pos === 'RA') return Math.random() < 0.6 ? 'Flankengott' : 'Laufwunder';
-  if (pos === 'DM' || pos === 'ZM') return Math.random() < 0.5 ? 'Laufwunder' : 'Freistoßspezialist';
-  if (pos === 'OM') return Math.random() < 0.5 ? 'Freistoßspezialist' : 'Joker';
-  if (pos === 'ST') return pickRandom(['Knipser', 'Kopfballungeheuer', 'Joker']);
-  return pickRandom(SPECIAL_ABILITIES);
+  if (pos === 'IV') return rng.rand() < 0.65 ? 'Abwehrchef' : 'Kopfballungeheuer';
+  if (pos === 'LV' || pos === 'RV' || pos === 'LA' || pos === 'RA') return rng.rand() < 0.6 ? 'Flankengott' : 'Laufwunder';
+  if (pos === 'DM' || pos === 'ZM') return rng.rand() < 0.5 ? 'Laufwunder' : 'Freistoßspezialist';
+  if (pos === 'OM') return rng.rand() < 0.5 ? 'Freistoßspezialist' : 'Joker';
+  if (pos === 'ST') return rng.pick(['Knipser', 'Kopfballungeheuer', 'Joker']);
+  return rng.pick(SPECIAL_ABILITIES);
 }
 
 export function generatePlayer(
   clubId: string | null,
   position: Position,
   targetStrength: number,
-  ageOverride?: number
+  ageOverride?: number,
+  rng: RNG = getRNG()
 ): Player {
   playerSeq += 1;
-  const isIntl = Math.random() < 0.28;
-  const firstName = isIntl ? pickRandom(FIRST_NAMES_INTL) : pickRandom(FIRST_NAMES_DE);
-  const lastName = isIntl ? pickRandom(LAST_NAMES_INTL) : pickRandom(LAST_NAMES_DE);
-  const age = ageOverride ?? randInt(18, 34);
-  const strength = clamp(Math.round(targetStrength + (Math.random() * 2.4 - 1.2)), 2, 12);
-  const talent = clamp(strength >= 9 ? randInt(3, 5) : randInt(2, 5), 1, 5);
+  const isIntl = rng.rand() < 0.28;
+  const firstName = isIntl ? rng.pick(FIRST_NAMES_INTL) : rng.pick(FIRST_NAMES_DE);
+  const lastName = isIntl ? rng.pick(LAST_NAMES_INTL) : rng.pick(LAST_NAMES_DE);
+  const age = ageOverride ?? rng.randInt(18, 34);
+  const strength = clamp(Math.round(targetStrength + (rng.rand() * 2.4 - 1.2)), 2, 12);
+  const talent = clamp(strength >= 9 ? rng.randInt(3, 5) : rng.randInt(2, 5), 1, 5);
   const marketValue = calculateMarketValue(strength, age, talent, position);
   const salary = calculateWeeklySalary(strength, marketValue);
 
   return {
-    id: `pl_${playerSeq}_${Math.random().toString(36).slice(2, 6)}`,
+    id: `pl_${playerSeq}_${rng.rand().toString(36).slice(2, 6)}`,
     firstName,
     lastName,
     age,
-    nationality: isIntl ? pickRandom(['AT', 'CH', 'NL', 'FR', 'ES', 'HR', 'DK', 'JP', 'BR']) : 'DE',
+    nationality: isIntl ? rng.pick(['AT', 'CH', 'NL', 'FR', 'ES', 'HR', 'DK', 'JP', 'BR']) : 'DE',
     position,
-    secondaryPosition: getSecondaryPosition(position),
+    secondaryPosition: getSecondaryPosition(position, rng),
     strength,
-    form: randInt(5, 8),
-    stamina: randInt(68, 86),
-    freshness: randInt(78, 95),
-    morale: randInt(70, 88),
+    form: rng.randInt(5, 8),
+    stamina: rng.randInt(68, 86),
+    freshness: rng.randInt(78, 95),
+    morale: rng.randInt(70, 88),
     talent,
     salary,
-    contractYears: randInt(1, 4),
+    contractYears: rng.randInt(1, 4),
     marketValue,
-    specialAbility: pickSpecialAbility(position),
+    specialAbility: pickSpecialAbility(position, rng),
     injuredWeeks: 0,
     suspendedMatches: 0,
     yellowCards: 0,
@@ -1252,7 +1699,7 @@ export function generatePlayer(
     ratingCount: 0,
     clubId,
     onTransferList: false,
-    askingPrice: Math.round((marketValue * (1.05 + Math.random() * 0.2)) / 10000) * 10000,
+    askingPrice: Math.round((marketValue * (1.05 + rng.rand() * 0.2)) / 10000) * 10000,
   };
 }
 
@@ -1339,20 +1786,23 @@ export function generateLeagueFixtures(
 }
 
 export function generatePokalRound1(clubs: Record<string, Club>, season: number): MatchFixture[] {
-  const proClubs = Object.values(clubs).filter((c) => c.league === 1 || c.league === 2);
+  const proClubs = Object.values(clubs).filter(
+    (c) => (c.league === 1 || c.league === 2) && !c.activeSanctions?.pokalBannedNextSeason
+  );
   const amateurClubs = Object.values(clubs).filter((c) => c.league === 0);
 
-  // Shuffle both pots; 28 amateur teams host 28 pro teams, remaining 8 pro teams play 4 pro-vs-pro ties (total 32 ties = 64 teams!)
   const shuffledPros = [...proClubs].sort(() => Math.random() - 0.5);
-  const shuffledAmateurs = [...amateurClubs].sort(() => Math.random() - 0.5);
+  const targetAmateursCount = Math.max(0, 64 - shuffledPros.length);
+  const shuffledAmateurs = [...amateurClubs].sort(() => Math.random() - 0.5).slice(0, targetAmateursCount);
 
   const fixtures: MatchFixture[] = [];
-  for (let i = 0; i < shuffledAmateurs.length; i++) {
+  const tiesWithAmateurs = Math.min(shuffledAmateurs.length, shuffledPros.length);
+  for (let i = 0; i < tiesWithAmateurs; i++) {
     fixtures.push({
       id: `POKAL_s${season}_r1_m${i}`,
       competition: 'POKAL',
       round: 1,
-      homeClubId: shuffledAmateurs[i].id, // Amateurs always have home advantage in Round 1!
+      homeClubId: shuffledAmateurs[i].id,
       awayClubId: shuffledPros[i].id,
       homeGoals: null,
       awayGoals: null,
@@ -1361,25 +1811,27 @@ export function generatePokalRound1(clubs: Record<string, Club>, season: number)
     });
   }
 
-  for (let j = shuffledAmateurs.length; j < shuffledPros.length; j += 2) {
-    fixtures.push({
-      id: `POKAL_s${season}_r1_m${fixtures.length}`,
-      competition: 'POKAL',
-      round: 1,
-      homeClubId: shuffledPros[j].id,
-      awayClubId: shuffledPros[j + 1].id,
-      homeGoals: null,
-      awayGoals: null,
-      played: false,
-      attendance: 0,
-    });
+  for (let j = tiesWithAmateurs; j < shuffledPros.length; j += 2) {
+    if (j + 1 < shuffledPros.length) {
+      fixtures.push({
+        id: `POKAL_s${season}_r1_m${fixtures.length}`,
+        competition: 'POKAL',
+        round: 1,
+        homeClubId: shuffledPros[j].id,
+        awayClubId: shuffledPros[j + 1].id,
+        homeGoals: null,
+        awayGoals: null,
+        played: false,
+        attendance: 0,
+      });
+    }
   }
 
   return fixtures;
 }
 
 export function buildSeasonCalendar(): CalendarWeek[] {
-  // 42 weeks: 34 League matchdays + 6 Pokal rounds + 1 Winterpause + 1 Relegation
+  // 42 weeks: 34 League matchdays + 6 Pokal rounds + 1 Winterpause + 2 Relegation legs
   const calendar: CalendarWeek[] = [];
   let week = 1;
   let lRound = 1;
@@ -1390,6 +1842,7 @@ export function buildSeasonCalendar(): CalendarWeek[] {
       type: 'LIGA',
       label: `${lRound}. Spieltag`,
       leagueRound: lRound,
+      isEvening: lRound % 4 === 0,
     });
     lRound += 1;
   };
@@ -1399,6 +1852,7 @@ export function buildSeasonCalendar(): CalendarWeek[] {
       type: 'POKAL',
       label: name,
       pokalRound: pr,
+      isEvening: true,
     });
   };
 
@@ -1413,6 +1867,7 @@ export function buildSeasonCalendar(): CalendarWeek[] {
     week: week++,
     type: 'WINTERPAUSE',
     label: 'Winterpause & Trainingslager',
+    isEvening: false,
   });
 
   for (let i = 0; i < 5; i++) pushLiga(); // Spieltag 18-22
@@ -1427,12 +1882,14 @@ export function buildSeasonCalendar(): CalendarWeek[] {
     type: 'RELEGATION',
     label: 'Relegation Hinspiel (1. / 2. Liga)',
     relegationLeg: 1,
+    isEvening: true,
   });
   calendar.push({
     week: week++,
     type: 'RELEGATION',
     label: 'Relegation Rückspiel (1. / 2. Liga)',
     relegationLeg: 2,
+    isEvening: true,
   });
 
   return calendar;
@@ -1466,6 +1923,9 @@ export function createInitialGameState(userClubId: string, managerName: string):
 
     const formation = idx % 4 === 0 ? '4-2-3-1' : idx % 3 === 0 ? '4-3-3' : idx % 5 === 0 ? '3-5-2' : '4-4-2';
 
+    const totalCap = tpl.standing + tpl.seated + tpl.vip;
+    const initArrivalLvl = totalCap >= 55000 ? 2 : totalCap >= 36000 ? 1 : 0;
+
     clubs[tpl.id] = {
       id: tpl.id,
       name: tpl.name,
@@ -1476,6 +1936,7 @@ export function createInitialGameState(userClubId: string, managerName: string):
       reputation: tpl.reputation,
       balance: tpl.balance,
       loanDebt: 0,
+      fanSatisfaction: tpl.league === 1 ? 72 : 66,
       stadium: {
         name: tpl.stadiumName,
         standingCapacity: tpl.standing,
@@ -1489,10 +1950,26 @@ export function createInitialGameState(userClubId: string, managerName: string):
         turfCondition: randInt(84, 98),
         youthAcademyLevel: tpl.reputation >= 80 ? 3 : tpl.reputation >= 68 ? 2 : 1,
         activeUpgrade: null,
+        periphery: {
+          parking: initArrivalLvl as 0 | 1 | 2,
+          transit: initArrivalLvl as 0 | 1 | 2,
+          gastronomy: tpl.league === 1 ? 1 : 0,
+          fanShop: 0,
+          security: tpl.league === 1 ? 1 : 0,
+        },
+        peripheryUpgrades: {},
       },
       sponsor,
       seasonGoal: tpl.goal,
       targetMinRank: tpl.targetMinRank,
+      activeSanctions: {
+        partialClosureMatchesRemaining: 0,
+        partialClosureCapacityPercent: 0,
+        ghostMatchesRemaining: 0,
+        pokalBannedNextSeason: false,
+        sponsorPenaltyApplied: false,
+      },
+      disciplinaryHistory: [],
       tactics: autoPickLineup(clubPlayers, formation),
     };
   });
@@ -1511,6 +1988,7 @@ export function createInitialGameState(userClubId: string, managerName: string):
       city: am.city,
       league: 0,
       isAmateur: true,
+      fanSatisfaction: 65,
       crest: {
         shape: 'shield',
         pattern: 'stripes',
@@ -1534,6 +2012,14 @@ export function createInitialGameState(userClubId: string, managerName: string):
         turfCondition: 78,
         youthAcademyLevel: 1,
         activeUpgrade: null,
+        periphery: {
+          parking: 0,
+          transit: 0,
+          gastronomy: 0,
+          fanShop: 0,
+          security: 0,
+        },
+        peripheryUpgrades: {},
       },
       sponsor: {
         id: `sp_am_${idx}`,
@@ -1547,6 +2033,14 @@ export function createInitialGameState(userClubId: string, managerName: string):
       },
       seasonGoal: 'Pokal-Sensation schaffen',
       targetMinRank: 1,
+      activeSanctions: {
+        partialClosureMatchesRemaining: 0,
+        partialClosureCapacityPercent: 0,
+        ghostMatchesRemaining: 0,
+        pokalBannedNextSeason: false,
+        sponsorPenaltyApplied: false,
+      },
+      disciplinaryHistory: [],
       tactics: autoPickLineup(amPlayers, '4-4-2'),
     };
   });
@@ -1665,6 +2159,19 @@ export function createInitialGameState(userClubId: string, managerName: string):
     ],
     financeHistory: [],
     pendingEvent: null,
+    pendingDisciplinary: null,
+    eventCooldowns: {},
+    chronicle: [
+      {
+        id: 'chr_init_start',
+        season: 1,
+        week: 1,
+        type: 'MILESTONE',
+        title: `Amtsantritt bei ${userClub.name}`,
+        description: `${managerName.trim() || 'Otto Rehagel Jr.'} übernimmt die sportliche Leitung in der ${userClub.league}. Liga.`,
+        impactSummary: `Ziel: ${userClub.seasonGoal}`,
+      },
+    ],
     sponsorOffers,
     history: [],
     audioEnabled: true,

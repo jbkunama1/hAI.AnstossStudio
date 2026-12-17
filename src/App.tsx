@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Award,
   Briefcase,
@@ -21,6 +21,7 @@ import { ClubCrest } from './components/ClubCrest';
 import { ClubPressView } from './components/ClubPressView';
 import { CompetitionsView } from './components/CompetitionsView';
 import { DashboardView } from './components/DashboardView';
+import { DisciplinaryModal } from './components/DisciplinaryModal';
 import { EventModal } from './components/EventModal';
 import { FinancesStadiumView } from './components/FinancesStadiumView';
 import { MatchdayView } from './components/MatchdayView';
@@ -34,10 +35,19 @@ import { YouthAcademyView } from './components/YouthAcademyView';
 import { createInitialGameState, formatCompactEuro } from './data/database';
 import { LiveMatchSession, finalizeMatchdayResults } from './engine/matchEngine';
 import { transitionToNextSeason } from './engine/seasonEngine';
-import { playUiTick } from './engine/sound';
+import { audioManager, playUiTick } from './engine/sound';
 import { AUTO_SAVE_SLOT_ID, loadGameFromSlot, saveGameToSlot } from './engine/storage';
 import { finalizePlayerPurchase, renewPlayerContract, sellUserPlayer } from './engine/transferEngine';
-import { applyWeeklyEventChoice, bookTrainingCamp, postFinance, processWeeklyProgress } from './engine/weeklyEngine';
+import {
+  appendChronicleEntry,
+  applyWeeklyEventChoice,
+  bookTrainingCamp,
+  postFinance,
+  processWeeklyProgress,
+  repairStadiumTurf,
+  resolveDisciplinaryDecision,
+  startPeripheryUpgrade,
+} from './engine/weeklyEngine';
 import {
   boostProspectScouting,
   createInitialYouthAcademy,
@@ -46,7 +56,16 @@ import {
   runScoutingMission,
   setActiveScoutTarget,
 } from './engine/youthEngine';
-import { EventOption, GameState, SponsorDeal, StudioTab, Tactics, WeeklySchedule } from './types/game';
+import {
+  DisciplinaryCase,
+  EventOption,
+  GameState,
+  PeripheryModuleKey,
+  SponsorDeal,
+  StudioTab,
+  Tactics,
+  WeeklySchedule,
+} from './types/game';
 
 const NAV_ITEMS: { id: StudioTab; label: string; icon: typeof LayoutDashboard }[] = [
   { id: 'OVERVIEW', label: 'Managerbüro', icon: LayoutDashboard },
@@ -63,7 +82,20 @@ export default function App() {
   const [gameState, setGameState] = useState<GameState | null>(null);
   const [activeTab, setActiveTab] = useState<StudioTab>('OVERVIEW');
   const [saveModalOpen, setSaveModalOpen] = useState(false);
+  const [resolvedDisciplinary, setResolvedDisciplinary] = useState<{
+    cCase: DisciplinaryCase;
+    text: string;
+  } | null>(null);
   const tacticsDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (!gameState) return;
+    if (gameState.phase === 'OFFICE') {
+      audioManager.playMusic('OFFICE');
+    } else if (gameState.phase === 'MATCHDAY') {
+      // MatchdayView manages PRE_MATCH intro and crowd ambience
+    }
+  }, [gameState?.phase]);
 
   const handleStartNewCareer = (clubId: string, managerName: string) => {
     const initial = createInitialGameState(clubId, managerName);
@@ -85,6 +117,7 @@ export default function App() {
 
   const handleAdvanceWeek = () => {
     if (!gameState) return;
+    if (gameState.pendingDisciplinary) return;
     playUiTick(gameState.audioEnabled);
     const progressed = processWeeklyProgress(gameState);
 
@@ -166,6 +199,16 @@ export default function App() {
     saveGameToSlot(updated, AUTO_SAVE_SLOT_ID);
     setGameState(updated);
     setActiveTab('OVERVIEW');
+  };
+
+  const handleDisciplinaryResolve = (action: 'ACCEPT' | 'APPEAL' | 'PREVENTION'): string => {
+    if (!gameState || !gameState.pendingDisciplinary) return '';
+    const originalCase = gameState.pendingDisciplinary;
+    const { nextState, resultText } = resolveDisciplinaryDecision(gameState, action);
+    saveGameToSlot(nextState, AUTO_SAVE_SLOT_ID);
+    setGameState(nextState);
+    setResolvedDisciplinary({ cCase: originalCase, text: resultText });
+    return resultText;
   };
 
   if (!gameState) {
@@ -327,24 +370,18 @@ export default function App() {
   const handleRepairTurf = () => {
     setGameState((prev) => {
       if (!prev) return prev;
-      const c = prev.clubs[prev.userClubId];
-      if (c.balance < 50000) return prev;
-      const booked = postFinance(prev, {
-        category: 'STADIUM_UPKEEP',
-        amount: -50000,
-        label: 'Rasenpflege & Tiefenbelüftung',
-      });
-      const updatedClub = booked.clubs[booked.userClubId];
-      const next: GameState = {
-        ...booked,
-        clubs: {
-          ...booked.clubs,
-          [updatedClub.id]: {
-            ...updatedClub,
-            stadium: { ...updatedClub.stadium, turfCondition: 100 },
-          },
-        },
-      };
+      const next = repairStadiumTurf(prev);
+      if (next === prev) return prev;
+      saveGameToSlot(next, AUTO_SAVE_SLOT_ID);
+      return next;
+    });
+  };
+
+  const handleStartPeripheryUpgrade = (module: PeripheryModuleKey) => {
+    setGameState((prev) => {
+      if (!prev) return prev;
+      const next = startPeripheryUpgrade(prev, module);
+      if (next === prev) return prev;
       saveGameToSlot(next, AUTO_SAVE_SLOT_ID);
       return next;
     });
@@ -617,6 +654,7 @@ export default function App() {
               onUpdateTicketPrices={handleUpdateTicketPrices}
               onStartStadiumUpgrade={handleStartStadiumUpgrade}
               onRepairTurf={handleRepairTurf}
+              onStartPeripheryUpgrade={handleStartPeripheryUpgrade}
               onLoanAction={handleLoanAction}
               onSelectSponsor={handleSelectSponsor}
             />
@@ -634,14 +672,15 @@ export default function App() {
                   return next;
                 })
               }
-              onToggleAudio={() =>
+              onToggleAudio={() => {
+                const nextMuted = audioManager.toggleMute();
                 setGameState((prev) => {
                   if (!prev) return prev;
-                  const next = { ...prev, audioEnabled: !prev.audioEnabled };
+                  const next = { ...prev, audioEnabled: !nextMuted };
                   saveGameToSlot(next, AUTO_SAVE_SLOT_ID);
                   return next;
-                })
-              }
+                });
+              }}
               onUpdateClubDetails={(clubId, updates) => {
                 setGameState((prev) => {
                   if (!prev || !prev.clubs[clubId]) return prev;
@@ -700,7 +739,16 @@ export default function App() {
       </div>
 
       {/* Modals */}
-      {gameState.pendingEvent && (
+      {(gameState.pendingDisciplinary || resolvedDisciplinary) && (
+        <DisciplinaryModal
+          cCase={gameState.pendingDisciplinary ?? resolvedDisciplinary!.cCase}
+          resolutionTextProp={resolvedDisciplinary?.text ?? null}
+          onResolve={handleDisciplinaryResolve}
+          onClose={() => setResolvedDisciplinary(null)}
+        />
+      )}
+
+      {gameState.pendingEvent && !gameState.pendingDisciplinary && !resolvedDisciplinary && (
         <EventModal
           event={gameState.pendingEvent}
           onChoose={handleEventChoice}
@@ -732,6 +780,8 @@ export default function App() {
             setActiveTab('OVERVIEW');
           }}
           onAcceptMidSeasonJob={(clubId) => {
+            const newClub = gameState.clubs[clubId];
+            const currentWeek = gameState.calendar[gameState.weekIndex]?.week ?? gameState.weekIndex + 1;
             const next: GameState = {
               ...gameState,
               userClubId: clubId,
@@ -741,6 +791,14 @@ export default function App() {
                 fired: false,
                 boardConfidence: 50,
               },
+              chronicle: appendChronicleEntry(gameState.chronicle, {
+                id: `chr_job_s${gameState.season}_w${currentWeek}_${clubId}`,
+                season: gameState.season,
+                week: currentWeek,
+                type: 'MILESTONE',
+                title: `Neuanfang bei ${newClub?.name ?? clubId}`,
+                description: `${gameState.manager.name} übernimmt mitten in der Saison das Traineramt.`,
+              }),
             };
             saveGameToSlot(next, AUTO_SAVE_SLOT_ID);
             setGameState(next);

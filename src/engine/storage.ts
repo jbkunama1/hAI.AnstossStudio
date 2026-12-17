@@ -1,4 +1,5 @@
-import { GameState, PressingLevel } from '../types/game';
+import { PERIPHERY_CONFIG } from '../data/balanceConfig';
+import { GameState, PressingLevel, StadiumPeriphery } from '../types/game';
 import { normalizePressing } from './tactics';
 
 const STORAGE_PREFIX = 'anstoss_studio_slot_v1_';
@@ -41,14 +42,45 @@ export function saveGameToSlot(state: GameState, slotId: string): { ok: boolean;
 
 export function migrateGameState(state: GameState): GameState {
   const clubs = { ...state.clubs };
+  const defaultPeriphery: StadiumPeriphery = {
+    parking: 0,
+    transit: 0,
+    gastronomy: 0,
+    fanShop: 0,
+    security: 0,
+  };
+  const defaultSanctions = {
+    partialClosureMatchesRemaining: 0,
+    partialClosureCapacityPercent: 0,
+    ghostMatchesRemaining: 0,
+    pokalBannedNextSeason: false,
+    sponsorPenaltyApplied: false,
+  };
+
   Object.keys(clubs).forEach((id) => {
     const c = clubs[id];
     const rawPressing = c.tactics?.pressing as PressingLevel | boolean | undefined;
     clubs[id] = {
       ...c,
+      fanSatisfaction: c.fanSatisfaction ?? PERIPHERY_CONFIG.DEFAULT_FAN_SATISFACTION,
       consecutiveDebtWeeks: c.consecutiveDebtWeeks ?? 0,
       consecutiveInsolvencyWeeks: c.consecutiveInsolvencyWeeks ?? 0,
       transferBan: Boolean(c.transferBan),
+      activeSanctions: {
+        ...defaultSanctions,
+        ...(c.activeSanctions ?? {}),
+      },
+      disciplinaryHistory: Array.isArray(c.disciplinaryHistory) ? c.disciplinaryHistory : [],
+      stadium: c.stadium
+        ? {
+            ...c.stadium,
+            periphery: {
+              ...defaultPeriphery,
+              ...(c.stadium.periphery ?? {}),
+            },
+            peripheryUpgrades: c.stadium.peripheryUpgrades ?? {},
+          }
+        : c.stadium,
       tactics: c.tactics
         ? {
             ...c.tactics,
@@ -61,16 +93,39 @@ export function migrateGameState(state: GameState): GameState {
   const financeHistory = (state.financeHistory ?? []).map((f) => ({
     ...f,
     transferNet: f.transferNet ?? 0,
+    gastroIncome: f.gastroIncome ?? 0,
+    merchIncome: f.merchIncome ?? 0,
+    parkingIncome: f.parkingIncome ?? 0,
+    peripheryBuildExpense: f.peripheryBuildExpense ?? 0,
+    peripheryUpkeepExpense: f.peripheryUpkeepExpense ?? 0,
+    fineExpense: f.fineExpense ?? 0,
     items: f.items ?? [],
   }));
 
   const sponsorOffers = Array.isArray(state.sponsorOffers) ? state.sponsorOffers : [];
+  const eventCooldowns = state.eventCooldowns && typeof state.eventCooldowns === 'object' ? state.eventCooldowns : {};
+  const chronicle = Array.isArray(state.chronicle) ? state.chronicle : [];
+  const calendar = Array.isArray(state.calendar)
+    ? state.calendar.map((cal) => ({
+        ...cal,
+        isEvening:
+          cal.isEvening !== undefined
+            ? cal.isEvening
+            : cal.type === 'POKAL' ||
+              cal.type === 'RELEGATION' ||
+              (cal.type === 'LIGA' && (cal.leagueRound ?? 0) % 4 === 0),
+      }))
+    : [];
 
   return {
     ...state,
     clubs,
     financeHistory,
     sponsorOffers,
+    eventCooldowns,
+    chronicle,
+    calendar,
+    pendingDisciplinary: state.pendingDisciplinary ?? null,
   };
 }
 

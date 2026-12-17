@@ -71,6 +71,25 @@ export interface CrestConfig {
   customLogoDataUrl?: string;
 }
 
+export type PeripheryModuleKey = 'parking' | 'transit' | 'gastronomy' | 'fanShop' | 'security';
+export type PeripheryLevel = 0 | 1 | 2 | 3;
+
+export interface StadiumPeriphery {
+  parking: PeripheryLevel;
+  transit: PeripheryLevel;
+  gastronomy: PeripheryLevel;
+  fanShop: PeripheryLevel;
+  security: PeripheryLevel;
+}
+
+export interface PeripheryUpgradeProject {
+  module: PeripheryModuleKey;
+  targetLevel: 1 | 2 | 3;
+  label: string;
+  weeksRemaining: number;
+  totalWeeks: number;
+}
+
 export interface Stadium {
   name: string;
   standingCapacity: number;
@@ -89,6 +108,8 @@ export interface Stadium {
     weeksRemaining: number;
     totalWeeks: number;
   } | null;
+  periphery?: StadiumPeriphery;
+  peripheryUpgrades?: Partial<Record<PeripheryModuleKey, PeripheryUpgradeProject>>;
 }
 
 export interface SponsorDeal {
@@ -131,9 +152,45 @@ export interface Club {
   targetMinRank: number;
   tactics: Tactics;
   isAmateur?: boolean;
+  fanSatisfaction?: number; // 0 - 100
   consecutiveDebtWeeks?: number;
   transferBan?: boolean;
   consecutiveInsolvencyWeeks?: number;
+  activeSanctions?: ClubSanctions;
+  disciplinaryHistory?: DisciplinaryCase[];
+}
+
+export type IncidentSeverity = 'LEICHT' | 'MITTEL' | 'SCHWER';
+
+export type SanctionType =
+  | 'GELDSTRAFE'
+  | 'TEILAUSSCHLUSS'
+  | 'GEISTERSPIEL'
+  | 'POKAL_AUSSCHLUSS'
+  | 'SPONSOR_ABZUG';
+
+export interface ClubSanctions {
+  partialClosureMatchesRemaining: number;
+  partialClosureCapacityPercent: number; // e.g. 35 (-35% Kapazität)
+  ghostMatchesRemaining: number;
+  pokalBannedNextSeason?: boolean;
+  sponsorPenaltyApplied?: boolean;
+}
+
+export interface DisciplinaryCase {
+  id: string;
+  season: number;
+  week: number;
+  title: string;
+  incidentType: 'PYRO' | 'KRAWALL' | 'PLATZSTURM' | 'WURF';
+  groupName: string;
+  severity: IncidentSeverity;
+  fine: number;
+  sanctionType: SanctionType;
+  matchesRemaining?: number;
+  appealStatus?: 'PENDING' | 'ACCEPTED' | 'APPEALED_SUCCESS' | 'APPEALED_FAILED' | 'PREVENTED';
+  description: string;
+  isHome: boolean;
 }
 
 export type CompetitionType = 'LIGA1' | 'LIGA2' | 'POKAL' | 'RELEGATION';
@@ -141,7 +198,19 @@ export type CompetitionType = 'LIGA1' | 'LIGA2' | 'POKAL' | 'RELEGATION';
 export interface MatchEventLog {
   id: string;
   minute: number;
-  type: 'KICKOFF' | 'GOAL' | 'CHANCE' | 'SAVE' | 'YELLOW' | 'RED' | 'INJURY' | 'SUB' | 'HALFTIME' | 'FULLTIME' | 'PENALTY_MISS';
+  type:
+    | 'KICKOFF'
+    | 'GOAL'
+    | 'CHANCE'
+    | 'SAVE'
+    | 'YELLOW'
+    | 'RED'
+    | 'INJURY'
+    | 'SUB'
+    | 'HALFTIME'
+    | 'FULLTIME'
+    | 'PENALTY_MISS'
+    | 'FAN_INCIDENT';
   teamSide: 'HOME' | 'AWAY' | 'NEUTRAL';
   text: string;
   playerId?: string;
@@ -181,6 +250,22 @@ export type WeeklySchedule = [
   [TrainingUnit, TrainingUnit, TrainingUnit]
 ];
 
+export interface EventConditions {
+  minRank?: number;
+  maxRank?: number;
+  minBalance?: number;
+  maxBalance?: number;
+  maxTurfCondition?: number;
+  minTurfCondition?: number;
+  maxBoardConfidence?: number;
+  minBoardConfidence?: number;
+  maxFanPopularity?: number;
+  minMorale?: number;
+  minWeek?: number;
+  league?: 1 | 2;
+  calendarTypes?: CalendarSlotType[];
+}
+
 export interface EventOption {
   label: string;
   hint: string;
@@ -202,7 +287,20 @@ export interface WeeklyEvent {
   category: 'PRESSE' | 'VORSTAND' | 'TEAM' | 'KURIOSE' | 'FINANZEN';
   title: string;
   description: string;
+  conditions?: EventConditions;
   options: EventOption[];
+}
+
+export type ChronicleEntryType = 'EVENT' | 'MILESTONE' | 'TROPHY' | 'STADIUM' | 'TRANSFER' | 'SANCTION';
+
+export interface ChronicleEntry {
+  id: string;
+  season: number;
+  week: number;
+  type: ChronicleEntryType;
+  title: string;
+  description: string;
+  impactSummary?: string;
 }
 
 export interface NewsItem {
@@ -229,6 +327,12 @@ export type FinanceCategory =
   | 'YOUTH'
   | 'CAMP'
   | 'EVENT'
+  | 'GASTRO'
+  | 'MERCH'
+  | 'PARKING'
+  | 'BAU'
+  | 'UNTERHALT'
+  | 'STRAFE'
   | 'OTHER';
 
 export interface FinanceItem {
@@ -245,9 +349,15 @@ export interface FinanceEntry {
   sponsorIncome: number;
   prizeIncome: number;
   tvIncome?: number;
+  gastroIncome?: number;
+  merchIncome?: number;
+  parkingIncome?: number;
   wagesExpense: number;
   stadiumUpkeep: number;
   stadiumUpgradeExpense?: number;
+  peripheryBuildExpense?: number;
+  peripheryUpkeepExpense?: number;
+  fineExpense?: number;
   transferNet: number;
   interestExpense: number;
   creditNet?: number;
@@ -331,6 +441,7 @@ export interface CalendarWeek {
   leagueRound?: number;
   pokalRound?: number;
   relegationLeg?: 1 | 2;
+  isEvening?: boolean;
 }
 
 export interface GameState {
@@ -356,6 +467,9 @@ export interface GameState {
   news: NewsItem[];
   financeHistory: FinanceEntry[];
   pendingEvent: WeeklyEvent | null;
+  pendingDisciplinary?: DisciplinaryCase | null;
+  eventCooldowns?: Record<string, number>;
+  chronicle?: ChronicleEntry[];
   sponsorOffers: SponsorDeal[];
   history: SeasonHistoryEntry[];
   audioEnabled: boolean;

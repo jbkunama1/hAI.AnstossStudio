@@ -156,28 +156,41 @@ export function getPlayerEffectiveStrength(player: Player, targetRole?: Position
 export function autoPickLineup(clubPlayers: Player[], formation: FormationKey): Tactics {
   const slots = FORMATIONS[formation];
   const available = clubPlayers.filter(isPlayerAvailable);
-  const pool = available.length >= 11 ? [...available] : [...clubPlayers];
+  const unavailable = clubPlayers.filter((p) => !isPlayerAvailable(p));
+
+  const selectionScore = (p: Player, role: Position): number => {
+    const base = getPlayerEffectiveStrength(p, role);
+    const fatigueFactor = p.freshness < 45 ? 0.78 : p.freshness < 60 ? 0.9 : 1.0;
+    const availabilityBonus = isPlayerAvailable(p) ? 1000 : 0;
+    return availabilityBonus + base * fatigueFactor;
+  };
 
   const usedIds = new Set<string>();
   const lineupIds: (string | null)[] = Array(11).fill(null);
 
-  // First pass: assign Goalkeeper
-  const gkSlot = slots[0];
-  const sortedForGk = [...pool].sort((a, b) => getPlayerEffectiveStrength(b, gkSlot.role) - getPlayerEffectiveStrength(a, gkSlot.role));
-  if (sortedForGk[0]) {
-    lineupIds[0] = sortedForGk[0].id;
-    usedIds.add(sortedForGk[0].id);
-  }
-
-  // Second pass: assign remaining slots prioritizing exact role matches
-  for (let i = 1; i < slots.length; i++) {
-    const slot = slots[i];
+  const pickBestForSlot = (role: Position): Player | undefined => {
+    const pool = available.some((p) => !usedIds.has(p.id)) ? available : [...available, ...unavailable];
     const candidates = pool
       .filter((p) => !usedIds.has(p.id))
-      .sort((a, b) => getPlayerEffectiveStrength(b, slot.role) - getPlayerEffectiveStrength(a, slot.role));
-    if (candidates[0]) {
-      lineupIds[i] = candidates[0].id;
-      usedIds.add(candidates[0].id);
+      .sort((a, b) => selectionScore(b, role) - selectionScore(a, role));
+    return candidates[0];
+  };
+
+  // First pass: assign Goalkeeper
+  const gkSlot = slots[0];
+  const bestGk = pickBestForSlot(gkSlot.role);
+  if (bestGk) {
+    lineupIds[0] = bestGk.id;
+    usedIds.add(bestGk.id);
+  }
+
+  // Second pass: assign remaining slots prioritizing exact role matches & freshness
+  for (let i = 1; i < slots.length; i++) {
+    const slot = slots[i];
+    const best = pickBestForSlot(slot.role);
+    if (best) {
+      lineupIds[i] = best.id;
+      usedIds.add(best.id);
     }
   }
 

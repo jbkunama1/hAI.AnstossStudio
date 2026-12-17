@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FastForward, Pause, Play, RefreshCw } from 'lucide-react';
 import { getPlayerName } from '../data/database';
+import { calculateCrowdIntensity } from '../engine/crowdAudio';
 import {
   HalftimeSpeechType,
   LiveMatchSession,
@@ -10,14 +11,15 @@ import {
   stepLiveMatchMinute,
 } from '../engine/matchEngine';
 import { computeLeagueTable } from '../engine/seasonEngine';
-import { playGoalChime, playWhistle } from '../engine/sound';
+import { audioManager } from '../engine/sound';
 import { EFFORT_LABELS, MENTALITY_LABELS, isPlayerAvailable } from '../engine/tactics';
-import { EffortLevel, GameState, Mentality, Player } from '../types/game';
+import { EffortLevel, GameState, MatchEventLog, Mentality, Player } from '../types/game';
 import { ClubCrest } from './ClubCrest';
 
 interface MatchdayViewProps {
   state: GameState;
   onFinishMatchday: (session: LiveMatchSession) => void;
+  onMatchEvent?: (event: MatchEventLog, session: LiveMatchSession) => void;
 }
 
 const SPEECH_OPTIONS: { type: HalftimeSpeechType; title: string; desc: string }[] = [
@@ -28,16 +30,131 @@ const SPEECH_OPTIONS: { type: HalftimeSpeechType; title: string; desc: string }[
   { type: 'FIRE_STRIKERS', title: 'Stürmer wachrütteln!', desc: 'Fokus auf schnelleren Abschluss und Strafraumpräsenz.' },
 ];
 
-export const MatchdayView: React.FC<MatchdayViewProps> = ({ state, onFinishMatchday }) => {
+export const MatchdayView: React.FC<MatchdayViewProps> = ({
+  state,
+  onFinishMatchday,
+  onMatchEvent,
+}) => {
   const [session, setSession] = useState<LiveMatchSession>(() => initLiveMatchday(state));
   const [speed, setSpeed] = useState<0 | 1 | 2 | 4>(1); // 0 = paused
   const [rightTab, setRightTab] = useState<'CONF' | 'BLITZ'>('CONF');
   const [subOutSlotIdx, setSubOutSlotIdx] = useState<number | null>(null);
+  const lastAudioEventCountRef = useRef<number>(session.events.length);
 
   const userClub = state.clubs[state.userClubId];
   const homeClub = session.homeClubId ? state.clubs[session.homeClubId] : null;
   const awayClub = session.awayClubId ? state.clubs[session.awayClubId] : null;
   const maxSubs = session.minute > 90 ? 4 : 3;
+
+  const homeCapacity = homeClub
+    ? homeClub.stadium.standingCapacity + homeClub.stadium.seatedCapacity + homeClub.stadium.vipCapacity
+    : userClub.stadium.standingCapacity + userClub.stadium.seatedCapacity + userClub.stadium.vipCapacity;
+  const isGhostMatch =
+    session.attendanceDetails?.sanctionApplied === 'GHOST_MATCH' || session.attendance <= 0;
+
+  const crowdMetrics = useMemo(
+    () =>
+      calculateCrowdIntensity({
+        attendance: session.attendance,
+        stadiumCapacity: homeCapacity,
+        userSide: session.userSide,
+        homeGoals: session.homeGoals,
+        awayGoals: session.awayGoals,
+        minute: session.minute,
+        fanSatisfaction: homeClub?.fanSatisfaction ?? userClub.fanSatisfaction ?? 65,
+        isGhostMatch,
+        isEvening: session.isEvening,
+        boardConfidence: state.manager.boardConfidence,
+      }),
+    [
+      session.attendance,
+      homeCapacity,
+      session.userSide,
+      session.homeGoals,
+      session.awayGoals,
+      session.minute,
+      homeClub?.fanSatisfaction,
+      userClub.fanSatisfaction,
+      isGhostMatch,
+      session.isEvening,
+      state.manager.boardConfidence,
+    ]
+  );
+
+  // Sync external audioEnabled & manage Matchday Intro / Crowd Ambience lifecycle
+  useEffect(() => {
+    audioManager.syncExternalEnabled(state.audioEnabled);
+  }, [state.audioEnabled]);
+
+  useEffect(() => {
+    if (session.phase === 'PRE_MATCH') {
+      audioManager.playMusic('MATCHDAY_INTRO');
+      audioManager.stopCrowdAmbience();
+    } else if (session.phase === 'FULLTIME') {
+      audioManager.stopMusic();
+      audioManager.stopCrowdAmbience();
+    } else {
+      audioManager.stopMusic();
+      audioManager.startCrowdAmbience(crowdMetrics);
+    }
+  }, [session.phase]);
+
+  useEffect(() => {
+    if (session.phase !== 'PRE_MATCH' && session.phase !== 'FULLTIME') {
+      audioManager.updateCrowdMetrics(crowdMetrics);
+    }
+  }, [crowdMetrics, session.phase]);
+
+  useEffect(() => {
+    audioManager.setCrowdSpeedAttenuation(speed === 4);
+  }, [speed]);
+
+  useEffect(() => {
+    return () => {
+      audioManager.stopCrowdAmbience();
+      audioManager.stopMusic();
+    };
+  }, []);
+
+  // Process newly added match events via onMatchEvent audio hook
+  useEffect(() => {
+    if (session.events.length <= lastAudioEventCountRef.current) {
+      return;
+    }
+    const newEvents = session.events.slice(lastAudioEventCountRef.current);
+    lastAudioEventCountRef.current = session.events.length;
+
+    const isFastForwardBatch = newEvents.length > 6;
+    const eventsToProcess = isFastForwardBatch
+      ? newEvents.filter((e) => e.type === 'FULLTIME').slice(-1)
+      : newEvents;
+
+    eventsToProcess.forEach((ev) => {
+      onMatchEvent?.(ev, session);
+      audioManager.handleMatchEvent(ev, {
+        userSide: session.userSide,
+        attendance: session.attendance,
+        stadiumCapacity: homeCapacity,
+        homeGoals: session.homeGoals,
+        awayGoals: session.awayGoals,
+        fanSatisfaction: homeClub?.fanSatisfaction ?? userClub.fanSatisfaction ?? 65,
+        boardConfidence: state.manager.boardConfidence,
+        isGhostMatch,
+        speed,
+        isFastForward: isFastForwardBatch,
+        inPenaltyShootout: session.phase === 'PENALTIES',
+      });
+    });
+  }, [
+    session,
+    onMatchEvent,
+    homeCapacity,
+    homeClub?.fanSatisfaction,
+    userClub.fanSatisfaction,
+    state.manager.boardConfidence,
+    isGhostMatch,
+    speed,
+  ]);
 
   // Live ticker interval
   useEffect(() => {
@@ -54,19 +171,7 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({ state, onFinishMatch
     const timer = window.setInterval(() => {
       setSession((prev) => {
         if (prev.phase === 'HALFTIME' || prev.phase === 'FULLTIME') return prev;
-        const next = stepLiveMatchMinute(prev, state);
-
-        // Trigger whistle & goal chimes
-        const newEvents = next.events.slice(prev.events.length);
-        newEvents.forEach((ev) => {
-          if (ev.type === 'GOAL') {
-            const isUserGoal = ev.teamSide === prev.userSide;
-            playGoalChime(state.audioEnabled, isUserGoal);
-          } else if (ev.type === 'HALFTIME' || ev.type === 'FULLTIME' || ev.type === 'KICKOFF') {
-            playWhistle(state.audioEnabled, ev.type === 'FULLTIME');
-          }
-        });
-        return next;
+        return stepLiveMatchMinute(prev, state);
       });
     }, delay);
 
@@ -74,7 +179,11 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({ state, onFinishMatch
   }, [speed, session.phase, state]);
 
   const handleKickoff = () => {
-    playWhistle(state.audioEnabled, false);
+    audioManager.unlock();
+    audioManager.stopMusic();
+    if (state.audioEnabled) {
+      audioManager.playWhistle(false);
+    }
     setSession((prev) => ({
       ...prev,
       phase: 'FIRST_HALF',
@@ -83,13 +192,17 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({ state, onFinishMatch
   };
 
   const handleFastForward = () => {
+    audioManager.unlock();
+    audioManager.setCrowdSpeedAttenuation(true);
     setSpeed(0);
     setSession((prev) => fastForwardMatchToEnd(prev, state));
-    playWhistle(state.audioEnabled, true);
   };
 
   const handleSpeech = (speech: HalftimeSpeechType) => {
-    playWhistle(state.audioEnabled, false);
+    audioManager.unlock();
+    if (state.audioEnabled) {
+      audioManager.playWhistle(false);
+    }
     setSession((prev) => applyHalftimeSpeech(prev, speech));
   };
 
@@ -112,9 +225,9 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({ state, onFinishMatch
           minute: prev.minute,
           type: 'SUB',
           teamSide: prev.userSide ?? 'NEUTRAL',
-          text: `Wechsel bei ${userClub.shortName}: ${getPlayerName(inPlayer)} kommt für ${
-            outPlayer ? getPlayerName(outPlayer) : 'Spieler'
-          }.`,
+          text: outPlayer
+            ? `Wechsel bei ${userClub.shortName}: ${getPlayerName(inPlayer)} kommt für ${getPlayerName(outPlayer)}.`
+            : `Verletzungswechsel bei ${userClub.shortName}: ${getPlayerName(inPlayer)} rückt für den verletzten Mitspieler ins Team.`,
         },
       ],
     }));
@@ -124,17 +237,28 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({ state, onFinishMatch
   // Bench players available for live substitution
   const benchPlayers = useMemo(() => {
     const onPitch = new Set(session.userLineupIds.filter((id): id is string => Boolean(id)));
-    const subbedOut = new Set(session.userSubbedOutIds);
+    const unavailable = new Set([
+      ...session.userSubbedOutIds,
+      ...(session.userInjuredIds ?? []),
+      ...session.userRedCardedIds,
+    ]);
     return Object.values(state.players)
       .filter(
         (p) =>
           p.clubId === userClub.id &&
           !onPitch.has(p.id) &&
-          !subbedOut.has(p.id) &&
+          !unavailable.has(p.id) &&
           isPlayerAvailable(p)
       )
       .sort((a, b) => b.strength - a.strength);
-  }, [state.players, userClub.id, session.userLineupIds, session.userSubbedOutIds]);
+  }, [
+    state.players,
+    userClub.id,
+    session.userLineupIds,
+    session.userSubbedOutIds,
+    session.userInjuredIds,
+    session.userRedCardedIds,
+  ]);
 
   // Live Blitztabelle merging current live scores with season fixtures
   const blitzTable = useMemo(() => {
@@ -167,6 +291,18 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({ state, onFinishMatch
                 <span className="text-slate-400 font-normal">
                   {' '}
                   · {session.attendance.toLocaleString('de-DE')} Zuschauer
+                </span>
+              )}
+              {session.isEvening && (
+                <span className="text-amber-300 font-normal">
+                  {' '}
+                  · Abendspiel (Flutlicht {session.floodlightLevel ?? 1}/3)
+                </span>
+              )}
+              {session.turfCondition !== undefined && session.turfCondition < 70 && (
+                <span className="text-amber-400 font-normal">
+                  {' '}
+                  · Rasen {session.turfCondition}%
                 </span>
               )}
             </div>
@@ -306,10 +442,12 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({ state, onFinishMatch
             <div className="bg-[#131B24] border border-white/10 rounded-xl p-5">
               <h2 className="text-sm font-semibold text-white pb-3 border-b border-white/10">Live-Textticker</h2>
               <div className="mt-3 space-y-2.5 max-h-[360px] overflow-y-auto pr-1">
-                {[...session.events].reverse().map((ev, i) => {
+                {[...session.events].reverse().map((ev) => {
                   const isGoal = ev.type === 'GOAL';
                   const isRed = ev.type === 'RED';
                   const isYellow = ev.type === 'YELLOW';
+                  const isInjury = ev.type === 'INJURY';
+                  const isIncident = ev.type === 'FAN_INCIDENT';
                   return (
                     <div
                       key={ev.id}
@@ -318,14 +456,22 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({ state, onFinishMatch
                           ? ev.teamSide === session.userSide
                             ? 'bg-emerald-500/15 border-emerald-500/50 text-white font-semibold'
                             : 'bg-red-500/12 border-red-500/40 text-red-100 font-semibold'
+                          : isIncident
+                          ? 'bg-red-950/60 border-red-500/60 text-red-100 font-semibold shadow-sm'
                           : isRed
                           ? 'bg-red-500/10 border-red-500/30 text-red-200'
+                          : isInjury
+                          ? 'bg-amber-500/15 border-amber-500/40 text-amber-100'
                           : isYellow
                           ? 'bg-amber-500/10 border-amber-500/30 text-amber-100'
                           : 'bg-[#0B1117]/70 border-white/8 text-slate-300'
                       }`}
                     >
-                      <span className="font-mono tabular-nums font-bold text-emerald-400 shrink-0 w-9">
+                      <span
+                        className={`font-mono tabular-nums font-bold shrink-0 w-9 ${
+                          isIncident ? 'text-red-400' : 'text-emerald-400'
+                        }`}
+                      >
                         {ev.minute}’
                       </span>
                       <span>{ev.text}</span>
@@ -390,8 +536,24 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({ state, onFinishMatch
                       <div className="max-h-40 overflow-y-auto space-y-1 pr-1">
                         {session.userLineupIds.map((pid, idx) => {
                           const p = pid ? state.players[pid] : null;
-                          if (!p) return null;
                           const isOutSelected = subOutSlotIdx === idx;
+                          if (!p) {
+                            return (
+                              <button
+                                key={`empty_slot_${idx}`}
+                                type="button"
+                                onClick={() => setSubOutSlotIdx(isOutSelected ? null : idx)}
+                                className={`w-full px-2.5 py-1.5 rounded text-xs flex justify-between text-left ${
+                                  isOutSelected
+                                    ? 'bg-amber-500/25 border border-amber-400 text-white'
+                                    : 'bg-red-500/12 border border-red-500/30 text-amber-200 hover:text-white'
+                                }`}
+                              >
+                                <span>Position #{idx + 1} · Verletzter Ausfall</span>
+                                <span className="font-mono text-[11px] text-amber-300">Frei</span>
+                              </button>
+                            );
+                          }
                           return (
                             <button
                               key={pid}

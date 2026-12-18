@@ -325,7 +325,7 @@ export function mapMatchEventToAudioReaction(
 
     case 'PENALTY_MISS':
       return {
-        crowdReaction: 'CHANCE_GASP',
+        crowdReaction: 'PENALTY_TENSION',
         sfxCue: 'CHANCE_TENSION',
         strength: 0.92,
         skipCrowdCue,

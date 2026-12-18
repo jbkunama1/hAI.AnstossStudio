@@ -38,6 +38,7 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
   const [session, setSession] = useState<LiveMatchSession>(() => initLiveMatchday(state));
   const [speed, setSpeed] = useState<0 | 1 | 2 | 4>(1); // 0 = paused
   const [rightTab, setRightTab] = useState<'CONF' | 'BLITZ'>('CONF');
+  const [leftTab, setLeftTab] = useState<'TICKER' | 'MOMENTUM'>('TICKER');
   const [subOutSlotIdx, setSubOutSlotIdx] = useState<number | null>(null);
   const lastAudioEventCountRef = useRef<number>(session.events.length);
 
@@ -439,46 +440,123 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
               </div>
             )}
 
-            <div className="bg-[#131B24] border border-white/10 rounded-xl p-5">
-              <h2 className="text-sm font-semibold text-white pb-3 border-b border-white/10">Live-Textticker</h2>
-              <div className="mt-3 space-y-2.5 max-h-[360px] overflow-y-auto pr-1">
-                {[...session.events].reverse().map((ev) => {
-                  const isGoal = ev.type === 'GOAL';
-                  const isRed = ev.type === 'RED';
-                  const isYellow = ev.type === 'YELLOW';
-                  const isInjury = ev.type === 'INJURY';
-                  const isIncident = ev.type === 'FAN_INCIDENT';
-                  return (
-                    <div
-                      key={ev.id}
-                      className={`p-3 rounded-lg border text-xs leading-relaxed flex gap-3 ${
-                        isGoal
-                          ? ev.teamSide === session.userSide
-                            ? 'bg-emerald-500/15 border-emerald-500/50 text-white font-semibold'
-                            : 'bg-red-500/12 border-red-500/40 text-red-100 font-semibold'
-                          : isIncident
-                          ? 'bg-red-950/60 border-red-500/60 text-red-100 font-semibold shadow-sm'
-                          : isRed
-                          ? 'bg-red-500/10 border-red-500/30 text-red-200'
-                          : isInjury
-                          ? 'bg-amber-500/15 border-amber-500/40 text-amber-100'
-                          : isYellow
-                          ? 'bg-amber-500/10 border-amber-500/30 text-amber-100'
-                          : 'bg-[#0B1117]/70 border-white/8 text-slate-300'
-                      }`}
-                    >
-                      <span
-                        className={`font-mono tabular-nums font-bold shrink-0 w-9 ${
-                          isIncident ? 'text-red-400' : 'text-emerald-400'
+            <div className="bg-[#131B24] border border-white/10 rounded-xl p-5 space-y-4">
+              <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                <h2 className="text-sm font-semibold text-white">Spielverlauf & Analyse</h2>
+                <div className="flex gap-1 bg-[#0B1117] p-0.5 rounded-lg border border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => setLeftTab('TICKER')}
+                    className={`px-3 py-1 rounded text-xs font-medium ${
+                      leftTab === 'TICKER' ? 'bg-slate-800 text-white' : 'text-slate-400'
+                    }`}
+                  >
+                    Live-Ticker
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLeftTab('MOMENTUM')}
+                    className={`px-3 py-1 rounded text-xs font-medium ${
+                      leftTab === 'MOMENTUM' ? 'bg-slate-800 text-white' : 'text-slate-400'
+                    }`}
+                  >
+                    Momentum-Kurve
+                  </button>
+                </div>
+              </div>
+
+              {leftTab === 'TICKER' ? (
+                <div className="space-y-2.5 max-h-[360px] overflow-y-auto pr-1">
+                  {[...session.events].reverse().map((ev) => {
+                    const isGoal = ev.type === 'GOAL';
+                    const isRed = ev.type === 'RED';
+                    const isYellow = ev.type === 'YELLOW';
+                    const isInjury = ev.type === 'INJURY';
+                    const isIncident = ev.type === 'FAN_INCIDENT';
+                    return (
+                      <div
+                        key={ev.id}
+                        className={`p-3 rounded-lg border text-xs leading-relaxed flex gap-3 ${
+                          isGoal
+                            ? ev.teamSide === session.userSide
+                              ? 'bg-emerald-500/15 border-emerald-500/50 text-white font-semibold'
+                              : 'bg-red-500/12 border-red-500/40 text-red-100 font-semibold'
+                            : isIncident
+                            ? 'bg-red-950/60 border-red-500/60 text-red-100 font-semibold shadow-sm'
+                            : isRed
+                            ? 'bg-red-500/10 border-red-500/30 text-red-200'
+                            : isInjury
+                            ? 'bg-amber-500/15 border-amber-500/40 text-amber-100'
+                            : isYellow
+                            ? 'bg-amber-500/10 border-amber-500/30 text-amber-100'
+                            : 'bg-[#0B1117]/70 border-white/8 text-slate-300'
                         }`}
                       >
-                        {ev.minute}’
-                      </span>
-                      <span>{ev.text}</span>
+                        <span
+                          className={`font-mono tabular-nums font-bold shrink-0 w-9 ${
+                            isIncident ? 'text-red-400' : 'text-emerald-400'
+                          }`}
+                        >
+                          {ev.minute}’
+                        </span>
+                        <span>{ev.text}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="space-y-4 py-2">
+                  <div className="text-xs text-slate-400">
+                    Druck- und Momentum-Verlauf (Heimvorteil oben, Auswärtsdruck unten):
+                  </div>
+                  <div className="relative w-full h-48 bg-[#0B1117] rounded-lg border border-white/10 p-3 flex flex-col justify-between overflow-hidden">
+                    <svg viewBox="0 0 300 120" preserveAspectRatio="none" className="w-full h-full">
+                      <line x1="0" y1="60" x2="300" y2="60" stroke="#FFFFFF" strokeWidth="1" strokeDasharray="3 3" opacity="0.2" />
+                      {session.momentumTimeline && session.momentumTimeline.length > 1 && (
+                        <path
+                          d={`M 0 60 ` + session.momentumTimeline.map((m, idx) => {
+                            const x = (idx / Math.max(1, session.momentumTimeline.length - 1)) * 300;
+                            const y = 60 - m * 50;
+                            return `L ${x} ${y}`;
+                          }).join(' ') + ` L 300 60 L 0 60`}
+                          fill="rgba(16, 185, 129, 0.15)"
+                        />
+                      )}
+                      {session.momentumTimeline && session.momentumTimeline.length > 1 && (
+                        <path
+                          d={session.momentumTimeline.map((m, idx) => {
+                            const x = (idx / Math.max(1, session.momentumTimeline.length - 1)) * 300;
+                            const y = 60 - m * 50;
+                            return `${idx === 0 ? 'M' : 'L'} ${x} ${y}`;
+                          }).join(' ')}
+                          fill="none"
+                          stroke="#10B981"
+                          strokeWidth="2"
+                        />
+                      )}
+                    </svg>
+                    <div className="flex justify-between text-[10px] text-slate-500 font-mono">
+                      <span>0’</span>
+                      <span>45’</span>
+                      <span>90’+</span>
                     </div>
-                  );
-                })}
-              </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 text-xs">
+                    <div className="p-3 rounded-lg bg-[#0B1117] border border-white/8">
+                      <div className="text-slate-400 text-[11px]">Taktische Überlegenheit</div>
+                      <div className="text-sm font-bold font-mono text-emerald-400 mt-0.5">
+                        {session.stats.homePossession >= 52 ? 'Heimmannschaft dominant' : session.stats.homePossession <= 48 ? 'Gäste im Vorteil' : 'Ausgeglichen'}
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-[#0B1117] border border-white/8">
+                      <div className="text-slate-400 text-[11px]">Chancenverhältnis</div>
+                      <div className="text-sm font-bold font-mono text-white mt-0.5">
+                        {session.stats.homeShots} : {session.stats.awayShots} Schüsse
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Live Tactics & Substitutions */}

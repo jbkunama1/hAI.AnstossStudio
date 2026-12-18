@@ -1510,7 +1510,7 @@ describe('Anstoss Studio Engine Tests (Phase 0, 1, 2, 3)', () => {
     expect(offsideSave.crowdReaction).toBe('OFFSIDE_OR_FOUL');
 
     const penaltyTension = mapMatchEventToAudioReaction(
-      makeMatchEvent(120, 'HALFTIME', 'NEUTRAL', '120 Minuten gespielt – Elfmeterschießen!'),
+      makeMatchEvent(120, 'PENALTY_MISS', 'NEUTRAL', 'Elfmeter gehalten! Nervenkrieg vom Punkt'),
       baseCtx
     );
     expect(penaltyTension.crowdReaction).toBe('PENALTY_TENSION');

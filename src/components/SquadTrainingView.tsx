@@ -31,6 +31,7 @@ export const SquadTrainingView: React.FC<SquadTrainingViewProps> = ({
   const [renewYears, setRenewYears] = useState<number>(3);
   const [renewSalary, setRenewSalary] = useState<number>(15000);
   const [activeSlot, setActiveSlot] = useState<{ day: number; slot: number } | null>(null);
+  const [inspectingPlayer, setInspectingPlayer] = useState<Player | null>(null);
 
   const club = state.clubs[state.userClubId];
 
@@ -222,6 +223,13 @@ export const SquadTrainingView: React.FC<SquadTrainingViewProps> = ({
                         {formatCompactEuro(p.marketValue)}
                       </td>
                       <td className="py-2.5 pl-3 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setInspectingPlayer(p)}
+                          className="text-slate-300 hover:text-white font-medium mr-3"
+                        >
+                          Entwicklung
+                        </button>
                         <button
                           type="button"
                           onClick={() => openContractModal(p)}
@@ -521,6 +529,75 @@ export const SquadTrainingView: React.FC<SquadTrainingViewProps> = ({
                 className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-xs font-semibold text-white"
               >
                 Speichern
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Player Development & Form Curve Modal */}
+      {inspectingPlayer && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className="bg-[#131B24] border border-white/15 rounded-xl max-w-lg w-full p-6 space-y-5">
+            <div>
+              <div className="text-xs text-emerald-400 font-medium">Spieler-Entwicklung & Formanalyse</div>
+              <h3 className="text-xl font-bold text-white mt-0.5">
+                {getPlayerFullName(inspectingPlayer)} ({inspectingPlayer.position})
+              </h3>
+              <p className="text-xs text-slate-400 mt-1">
+                Alter {inspectingPlayer.age} · Talent {inspectingPlayer.talent}/5 · Stärke {inspectingPlayer.strength}
+              </p>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <div className="text-xs font-medium text-slate-300 mb-2">Formverlauf (Letzte Noten):</div>
+                <div className="relative w-full h-36 bg-[#0B1117] rounded-lg border border-white/10 p-3 flex flex-col justify-between overflow-hidden">
+                  <div className="flex items-end justify-between h-24 gap-2 px-2">
+                    {(inspectingPlayer.formHistory ?? [inspectingPlayer.form]).map((grade, idx) => {
+                      const heightPct = Math.max(15, Math.min(100, ((6 - grade) / 5) * 100));
+                      return (
+                        <div key={idx} className="flex-1 flex flex-col items-center gap-1">
+                          <span className="text-[10px] font-mono text-slate-400">{grade.toFixed(1)}</span>
+                          <div
+                            className={`w-full rounded-t transition-all ${
+                              grade <= 2.5 ? 'bg-emerald-500' : grade <= 4.0 ? 'bg-amber-500' : 'bg-red-500'
+                            }`}
+                            style={{ height: `${heightPct}%` }}
+                          />
+                          <span className="text-[9px] text-slate-500 font-mono">#{idx + 1}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3 text-center text-xs">
+                <div className="p-3 rounded-lg bg-[#0B1117] border border-white/8">
+                  <div className="text-slate-400 text-[11px]">Saisonspiele</div>
+                  <div className="font-mono font-bold text-white text-base mt-0.5">{inspectingPlayer.seasonMatches}</div>
+                </div>
+                <div className="p-3 rounded-lg bg-[#0B1117] border border-white/8">
+                  <div className="text-slate-400 text-[11px]">Tore / Vorlagen</div>
+                  <div className="font-mono font-bold text-emerald-400 text-base mt-0.5">
+                    {inspectingPlayer.seasonGoals} / {inspectingPlayer.seasonAssists}
+                  </div>
+                </div>
+                <div className="p-3 rounded-lg bg-[#0B1117] border border-white/8">
+                  <div className="text-slate-400 text-[11px]">Ø Note</div>
+                  <div className="font-mono font-bold text-white text-base mt-0.5">{getPlayerAverageGrade(inspectingPlayer)}</div>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-2">
+              <button
+                type="button"
+                onClick={() => setInspectingPlayer(null)}
+                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white"
+              >
+                Schließen
               </button>
             </div>
           </div>

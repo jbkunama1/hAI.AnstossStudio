@@ -62,6 +62,37 @@ export function enforceAiSquadLimits(state: GameState, rng: RNG = getRNG()): Gam
     let squadChanged = false;
     const targetStr = club.league === 1 ? Math.max(5.5, (club.reputation - 40) / 7) : Math.max(4.5, (club.reputation - 35) / 7);
 
+    // AI Contract renewals & surplus evaluations
+    squad.forEach((p) => {
+      if (p.contractYears <= 1) {
+        const clubAvg = squad.reduce((sum, sp) => sum + sp.strength, 0) / Math.max(1, squad.length);
+        if (p.strength >= clubAvg - 1.5 || p.talent >= 3) {
+          nextPlayers[p.id] = {
+            ...p,
+            contractYears: rng.randInt(2, 4),
+          };
+        } else if (squad.length > 20 && !p.onTransferList) {
+          nextPlayers[p.id] = {
+            ...p,
+            onTransferList: true,
+          };
+        }
+      }
+    });
+
+    // AI Youth Academy promotion check (Phase 7: AI youth promotion pipeline)
+    if (club.stadium.youthAcademyLevel >= 1 && squad.length < 26 && rng.rand() < 0.35) {
+      const rookiePos = pickNeededPosition(squad, rng);
+      const levelBonus = club.stadium.youthAcademyLevel === 3 ? 1 : club.stadium.youthAcademyLevel === 2 ? 0.5 : 0;
+      const rookieStr = Math.min(7, Math.floor(targetStr * 0.75 + levelBonus));
+      const rookie = generatePlayer(club.id, rookiePos, rookieStr, rng.randInt(17, 19), rng);
+      rookie.talent = rng.rand() < 0.3 ? 4 : 3;
+      rookie.contractYears = 3;
+      nextPlayers[rookie.id] = rookie;
+      squad.push(rookie);
+      squadChanged = true;
+    }
+
     // 1. Ensure required positional minimums (if squad still has headroom below max 28)
     const ensureGroup = (group: 'TW' | 'ABW' | 'MF' | 'STU', minCount: number, posPool: Position[]) => {
       while (squad.filter((p) => getPositionGroup(p.position) === group).length < minCount && squad.length < AI_REALISM_CONFIG.AI_SQUAD_MAX) {

@@ -157,6 +157,7 @@ export interface LiveMatchSession {
   halftimeDefenseBoost: number;
   userTactics: Tactics | null;
   matchIncident?: DisciplinaryCase | null;
+  momentumTimeline: number[];
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -653,6 +654,7 @@ export function initLiveMatchday(state: GameState): LiveMatchSession {
       halftimeDefenseBoost: 0,
       userTactics: { ...userClub.tactics },
       matchIncident: null,
+      momentumTimeline: [0],
     };
   }
 
@@ -739,6 +741,7 @@ export function initLiveMatchday(state: GameState): LiveMatchSession {
     halftimeDefenseBoost: 0,
     userTactics: { ...userClub.tactics },
     matchIncident: null,
+    momentumTimeline: [0],
   };
 }
 
@@ -1936,6 +1939,11 @@ export function stepLiveMatchMinute(session: LiveMatchSession, state: GameState,
     }
   }
 
+  const lastMom = session.momentumTimeline?.[session.momentumTimeline.length - 1] ?? 0;
+  const possDiff = (stats.homePossession - 50) / 50;
+  const newMom = clamp(lastMom * 0.65 + possDiff * 0.35 + (rng.rand() - 0.5) * 0.25, -1, 1);
+  const momentumTimeline = [...(session.momentumTimeline ?? [0]), newMom];
+
   return {
     ...session,
     minute: nextMin,
@@ -1966,6 +1974,7 @@ export function stepLiveMatchMinute(session: LiveMatchSession, state: GameState,
     goalScorerPlayerIds: goalScorers,
     assistPlayerIds: assisters,
     matchIncident: sessionMatchIncident,
+    momentumTimeline,
   };
 }
 
@@ -2500,6 +2509,8 @@ export function finalizeMatchdayResults(session: LiveMatchSession, state: GameSt
       const redSusp = newRed > p.redCards ? 2 : 0;
       const injuredAdd = userInjured.includes(pid) ? (rng.rand() < 0.65 ? 1 : 2) : 0;
 
+      const nextFormHistory = [...(p.formHistory ?? [p.form]), grade].slice(-8);
+
       nextPlayers[pid] = {
         ...p,
         freshness: clamp(p.freshness - drop, 10, 100),
@@ -2514,6 +2525,7 @@ export function finalizeMatchdayResults(session: LiveMatchSession, state: GameSt
         injuredWeeks: p.injuredWeeks + injuredAdd,
         ratingSum: p.ratingSum + grade,
         ratingCount: p.ratingCount + 1,
+        formHistory: nextFormHistory,
       };
 
       if (injuredAdd > 0) {

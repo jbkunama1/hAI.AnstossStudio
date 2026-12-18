@@ -1,5 +1,5 @@
 import { PERIPHERY_CONFIG } from '../data/balanceConfig';
-import { GameState, PressingLevel, StadiumPeriphery } from '../types/game';
+import { GameState, Player, PressingLevel, StadiumPeriphery } from '../types/game';
 import { normalizePressing } from './tactics';
 
 const STORAGE_PREFIX = 'anstoss_studio_slot_v1_';
@@ -117,9 +117,20 @@ export function migrateGameState(state: GameState): GameState {
       }))
     : [];
 
+  const players: Record<string, Player> = {};
+  if (state.players) {
+    Object.values(state.players).forEach((p) => {
+      players[p.id] = {
+        ...p,
+        formHistory: Array.isArray(p.formHistory) && p.formHistory.length > 0 ? p.formHistory : [p.form],
+      };
+    });
+  }
+
   return {
     ...state,
     clubs,
+    players: Object.keys(players).length > 0 ? players : state.players,
     financeHistory,
     sponsorOffers,
     eventCooldowns,

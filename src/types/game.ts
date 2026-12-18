@@ -60,6 +60,7 @@ export interface Player {
   clubId: string | null; // null = free agent
   onTransferList: boolean;
   askingPrice: number;
+  formHistory?: number[];
 }
 
 export interface CrestConfig {
